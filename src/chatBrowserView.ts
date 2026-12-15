@@ -300,27 +300,77 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
       margin-bottom: 6px;
     }
     .list { display: flex; flex-direction: column; gap: 6px; }
-    .group { display: flex; flex-direction: column; gap: 6px; }
+    .list:has(.group) { gap: 12px; }
+    .group { display: flex; flex-direction: column; gap: 0; }
     .group-header {
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 8px;
       width: 100%;
       text-align: left;
-      padding: 4px 6px;
+      padding: 6px 8px;
       font-size: 11px;
-      font-weight: 600;
+      font-weight: 700;
+      letter-spacing: 0.01em;
       border-radius: var(--radius);
-      border: none;
-      background: transparent;
+      border: 1px solid var(--vscode-sideBarSectionHeader-border, var(--vscode-widget-border, rgba(127,127,127,0.25)));
+      background: var(--vscode-sideBarSectionHeader-background, rgba(127,127,127,0.14));
       color: var(--vscode-sideBarSectionHeader-foreground, var(--vscode-foreground));
       cursor: pointer;
-      opacity: 0.95;
+      opacity: 1;
     }
-    .group-header:hover { background: var(--vscode-list-hoverBackground, rgba(127,127,127,0.12)); }
-    .group-chevron { width: 1em; opacity: 0.7; }
-    .group-count { font-weight: 400; opacity: 0.65; margin-left: auto; }
-    .group-body { display: flex; flex-direction: column; gap: 6px; }
+    .group-header:hover {
+      background: var(--vscode-list-hoverBackground, rgba(127,127,127,0.2));
+    }
+    .group-header:focus-visible {
+      outline: 1px solid var(--open);
+      outline-offset: 1px;
+    }
+    .group-chevron {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex: 0 0 16px;
+      width: 16px;
+      height: 16px;
+      font-size: 12px;
+      line-height: 1;
+      opacity: 0.95;
+      transform: rotate(0deg);
+      transition: transform 120ms ease;
+    }
+    .group.collapsed .group-chevron { transform: rotate(-90deg); }
+    .group.collapsed .group-header {
+      opacity: 0.88;
+      border-style: dashed;
+    }
+    .group-label {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .group-count {
+      flex: 0 0 auto;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      opacity: 0.75;
+      margin-left: auto;
+      padding: 0 6px;
+      border-radius: 999px;
+      background: var(--vscode-badge-background, rgba(127,127,127,0.25));
+      color: var(--vscode-badge-foreground, inherit);
+      font-size: 10px;
+      line-height: 1.6;
+    }
+    .group-body {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin: 6px 0 2px 10px;
+      padding: 0 0 2px 10px;
+      border-left: 2px solid var(--vscode-widget-border, rgba(127,127,127,0.35));
+    }
     .group.collapsed .group-body { display: none; }
     .chat {
       border: 1px solid var(--vscode-widget-border, rgba(127,127,127,0.3));
@@ -328,6 +378,9 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
       padding: 8px;
       background: var(--vscode-editor-background);
       cursor: pointer;
+    }
+    .group-body .chat {
+      background: color-mix(in srgb, var(--vscode-editor-background) 92%, var(--vscode-sideBar-background));
     }
     .chat.open {
       border-color: var(--open);
@@ -552,12 +605,11 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
 
       listEl.innerHTML = groups.map((g) => {
         const collapsed = collapsedGroups.has(g.label);
-        const chevron = collapsed ? '▸' : '▾';
         return (
           '<section class="group' + (collapsed ? ' collapsed' : '') + '" data-group="' + escapeAttr(g.label) + '">' +
-            '<button class="group-header" type="button" data-act="toggle-group">' +
-              '<span class="group-chevron">' + chevron + '</span>' +
-              '<span>' + escapeHtml(g.label) + '</span>' +
+            '<button class="group-header" type="button" data-act="toggle-group" aria-expanded="' + (collapsed ? 'false' : 'true') + '">' +
+              '<span class="group-chevron" aria-hidden="true">▾</span>' +
+              '<span class="group-label">' + escapeHtml(g.label) + '</span>' +
               '<span class="group-count">' + g.items.length + '</span>' +
             '</button>' +
             '<div class="group-body">' + g.items.map(renderChatCard).join('') + '</div>' +
@@ -598,9 +650,8 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
         const label = section.getAttribute('data-group') || '';
         if (collapsedGroups.has(label)) collapsedGroups.delete(label);
         else collapsedGroups.add(label);
-        section.classList.toggle('collapsed');
-        const chevron = groupBtn.querySelector('.group-chevron');
-        if (chevron) chevron.textContent = section.classList.contains('collapsed') ? '▸' : '▾';
+        const nowCollapsed = section.classList.toggle('collapsed');
+        groupBtn.setAttribute('aria-expanded', nowCollapsed ? 'false' : 'true');
         e.stopPropagation();
         return;
       }
