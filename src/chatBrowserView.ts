@@ -299,77 +299,79 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
       opacity: 0.75;
       margin-bottom: 6px;
     }
+    /* Group panes follow vscode-elements vscode-collapsible + GitLens webview-pane */
     .list { display: flex; flex-direction: column; gap: 6px; }
-    .list:has(.group) { gap: 12px; }
-    .group { display: flex; flex-direction: column; gap: 0; }
+    .list:has(.group) { gap: 0; }
+    .group {
+      display: flex;
+      flex-direction: column;
+      gap: 0;
+      background: var(--vscode-sideBar-background);
+    }
     .group-header {
+      box-sizing: border-box;
       display: flex;
       align-items: center;
-      gap: 8px;
-      width: 100%;
+      gap: 0;
+      width: calc(100% + 16px);
+      margin: 0 -8px;
+      height: 22px;
+      line-height: 22px;
+      padding: 0 8px 0 4px;
       text-align: left;
-      padding: 6px 8px;
+      border: none;
+      border-radius: 0;
+      border-top: 1px solid var(--vscode-sideBarSectionHeader-border, rgba(127,127,127,0.35));
+      background: var(--vscode-sideBarSectionHeader-background, rgba(127,127,127,0.12));
+      color: var(--vscode-sideBarSectionHeader-foreground, var(--vscode-sideBarTitle-foreground, var(--vscode-foreground)));
+      font-family: var(--vscode-font-family);
       font-size: 11px;
       font-weight: 700;
-      letter-spacing: 0.01em;
-      border-radius: var(--radius);
-      border: 1px solid var(--vscode-sideBarSectionHeader-border, var(--vscode-widget-border, rgba(127,127,127,0.25)));
-      background: var(--vscode-sideBarSectionHeader-background, rgba(127,127,127,0.14));
-      color: var(--vscode-sideBarSectionHeader-foreground, var(--vscode-foreground));
       cursor: pointer;
-      opacity: 1;
+      user-select: none;
     }
+    .group:first-child .group-header { border-top-color: transparent; }
     .group-header:hover {
-      background: var(--vscode-list-hoverBackground, rgba(127,127,127,0.2));
+      background: var(--vscode-list-hoverBackground, rgba(127,127,127,0.16));
     }
-    .group-header:focus-visible {
-      outline: 1px solid var(--open);
-      outline-offset: 1px;
+    .group-header:focus {
+      outline: 1px solid var(--vscode-focusBorder, var(--open));
+      outline-offset: -1px;
     }
     .group-chevron {
+      color: var(--vscode-icon-foreground, inherit);
       display: inline-flex;
       align-items: center;
       justify-content: center;
       flex: 0 0 16px;
       width: 16px;
       height: 16px;
-      font-size: 12px;
+      margin: 0 3px 0 2px;
+      font-size: 14px;
       line-height: 1;
-      opacity: 0.95;
       transform: rotate(0deg);
-      transition: transform 120ms ease;
+      transition: transform 100ms linear;
     }
-    .group.collapsed .group-chevron { transform: rotate(-90deg); }
-    .group.collapsed .group-header {
-      opacity: 0.88;
-      border-style: dashed;
-    }
+    .group:not(.collapsed) .group-chevron { transform: rotate(90deg); }
     .group-label {
       min-width: 0;
+      flex: 1 1 auto;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
     .group-count {
       flex: 0 0 auto;
-      font-weight: 600;
+      margin-left: 10px;
+      font-weight: 400;
       font-variant-numeric: tabular-nums;
-      opacity: 0.75;
-      margin-left: auto;
-      padding: 0 6px;
-      border-radius: 999px;
-      background: var(--vscode-badge-background, rgba(127,127,127,0.25));
-      color: var(--vscode-badge-foreground, inherit);
-      font-size: 10px;
-      line-height: 1.6;
+      opacity: 0.6;
     }
     .group-body {
       display: flex;
       flex-direction: column;
       gap: 6px;
-      margin: 6px 0 2px 10px;
-      padding: 0 0 2px 10px;
-      border-left: 2px solid var(--vscode-widget-border, rgba(127,127,127,0.35));
+      padding: 6px 0 10px 20px;
     }
     .group.collapsed .group-body { display: none; }
     .chat {
@@ -378,9 +380,6 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
       padding: 8px;
       background: var(--vscode-editor-background);
       cursor: pointer;
-    }
-    .group-body .chat {
-      background: color-mix(in srgb, var(--vscode-editor-background) 92%, var(--vscode-sideBar-background));
     }
     .chat.open {
       border-color: var(--open);
@@ -607,8 +606,8 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
         const collapsed = collapsedGroups.has(g.label);
         return (
           '<section class="group' + (collapsed ? ' collapsed' : '') + '" data-group="' + escapeAttr(g.label) + '">' +
-            '<button class="group-header" type="button" data-act="toggle-group" aria-expanded="' + (collapsed ? 'false' : 'true') + '">' +
-              '<span class="group-chevron" aria-hidden="true">▾</span>' +
+            '<button class="group-header" type="button" data-act="toggle-group" aria-expanded="' + (collapsed ? 'false' : 'true') + '" title="' + escapeAttr(g.label) + '">' +
+              '<span class="group-chevron" aria-hidden="true">▸</span>' +
               '<span class="group-label">' + escapeHtml(g.label) + '</span>' +
               '<span class="group-count">' + g.items.length + '</span>' +
             '</button>' +
