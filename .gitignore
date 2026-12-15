@@ -1,0 +1,10 @@
+node_modules
+out
+*.vsix
+.DS_Store
+_spike_*.py
+scripts/_spike_*.py
+
+# Change Clusters (local metadata — do not commit)
+.vscode/change-clusters/
+.change-clusters/

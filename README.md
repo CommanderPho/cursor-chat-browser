@@ -1,0 +1,52 @@
+# Cursor Chat Browser
+
+Chronological full-title Cursor chat browser (sidebar) with:
+
+- Full titles (no truncation like the built-in Chat History popover)
+- Highlight for chats that appear open in the current workspace
+- Pins, tags, notes, archive (sidecar metadata — does **not** write Cursor’s DB)
+- Search across **titles + conversation contents** via Cursor’s `conversation-search.db` FTS index
+- Default scope: **current workspace** (toggle “All workspaces”)
+
+> Cursor-only. Relies on undocumented local SQLite layout and optional composer commands.
+
+## Install / run
+
+1. Open this folder in Cursor: `C:\Users\pho\repos\VSCode Extensions\cursor-chat-browser`
+2. `npm install`
+3. `npm run compile`
+4. Press **F5** (Run Extension) — opens an Extension Development Host
+5. Click the **Chat Browser** Activity Bar icon
+
+Optional VSIX: `npm run package` then install the `.vsix` into Cursor.
+
+## Companion Cursor plugin
+
+Sources live in [`plugin/`](plugin/) (Cursor plugin `cursor-chat-browser-plugin`).
+
+Install into Cursor’s local plugin folder (required for discovery; outward symlinks are skipped):
+
+```bash
+npm run sync-plugin
+```
+
+Then reload the window. That copies `plugin/` → `~/.cursor/plugins/local/cursor-chat-browser-plugin/`.
+
+## Data sources (read-only)
+
+| Source | Path | Use |
+|--------|------|-----|
+| Chat headers | `%APPDATA%\Cursor\User\globalStorage\state.vscdb` → `composerHeaders` | List / chronology / titles |
+| Content search | `%APPDATA%\Cursor\User\globalStorage\conversation-search.db` → `conversation_fts` | Title + body FTS |
+| Open / Cursor pins | `%APPDATA%\Cursor\User\workspaceStorage\<id>\state.vscdb` → `composer.composerData`, `cursor/pinnedComposers` | Open highlight (heuristic) |
+| Extension metadata | `~/.cursor/chat-browser/metadata.json` | Pins, tags, notes, archived |
+
+Open highlighting uses `selectedComposerIds` / `lastFocusedComposerIds` (best-effort; can be stale after close).
+
+Click-to-open tries undocumented `composer.openComposer` / `composer.focusComposer`. If those fail on your Cursor build, browse/tag/search still work.
+
+## Privacy / safety
+
+- Never writes to Cursor’s `state.vscdb`
+- Opens DBs read-only via `node:sqlite`
+- Metadata is local JSON only

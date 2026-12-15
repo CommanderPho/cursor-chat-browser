@@ -1,0 +1,373 @@
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import * as vscode from 'vscode';
+import { queryAll, queryGet } from './sqliteReadonly';
+import type { ChatHeader, ChatListItem, ChatMetadata, ListChatsOptions } from './types';
+
+function cursorUserDir(): string {
+  return path.join(os.homedir(), 'AppData', 'Roaming', 'Cursor', 'User');
+}
+
+export function globalStateDbPath(): string {
+  return path.join(cursorUserDir(), 'globalStorage', 'state.vscdb');
+}
+
+export function conversationSearchDbPath(): string {
+  return path.join(cursorUserDir(), 'globalStorage', 'conversation-search.db');
+}
+
+export function workspaceStorageRoot(): string {
+  return path.join(cursorUserDir(), 'workspaceStorage');
+}
+
+function decodeWorkspaceUri(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+function normalizeFsPath(p: string): string {
+  let s = p.replace(/\\/g, '/');
+  if (/^[a-zA-Z]:\//.test(s)) {
+    s = s[0].toLowerCase() + s.slice(1);
+  }
+  return s.replace(/\/+$/, '');
+}
+
+function fileUriToFsPath(uri: string): string | undefined {
+  const decoded = decodeWorkspaceUri(uri);
+  if (decoded.startsWith('file:///')) {
+    let rest = decoded.slice('file:///'.length);
+    // file:///c%3A/... already decoded above to file:///c:/...
+    if (/^[a-zA-Z]:\//.test(rest) || /^[a-zA-Z]%3A/i.test(rest)) {
+      return normalizeFsPath(rest);
+    }
+    return normalizeFsPath(rest);
+  }
+  if (decoded.startsWith('file://')) {
+    return normalizeFsPath(decoded.slice('file://'.length));
+  }
+  return undefined;
+}
+
+export function resolveCurrentWorkspaceStorageId(): string | undefined {
+  const root = workspaceStorageRoot();
+  if (!fs.existsSync(root)) {
+    return undefined;
+  }
+
+  const candidates = new Set<string>();
+  if (vscode.workspace.workspaceFile) {
+    candidates.add(normalizeFsPath(vscode.workspace.workspaceFile.fsPath));
+  }
+  for (const folder of vscode.workspace.workspaceFolders ?? []) {
+    candidates.add(normalizeFsPath(folder.uri.fsPath));
+  }
+
+  if (candidates.size === 0) {
+    return undefined;
+  }
+
+  for (const dir of fs.readdirSync(root, { withFileTypes: true })) {
+    if (!dir.isDirectory()) {
+      continue;
+    }
+    const wjsonPath = path.join(root, dir.name, 'workspace.json');
+    if (!fs.existsSync(wjsonPath)) {
+      continue;
+    }
+    try {
+      const raw = JSON.parse(fs.readFileSync(wjsonPath, 'utf8')) as { folder?: string; workspace?: string };
+      const targets = [raw.folder, raw.workspace].filter(Boolean) as string[];
+      for (const t of targets) {
+        const fsPath = fileUriToFsPath(t);
+        if (fsPath && candidates.has(fsPath)) {
+          return dir.name;
+        }
+      }
+    } catch {
+      // ignore malformed workspace.json
+    }
+  }
+
+  return undefined;
+}
+
+export interface OpenChatState {
+  selectedComposerIds: string[];
+  lastFocusedComposerIds: string[];
+  pinnedComposerIds: string[];
+}
+
+export function readOpenChatState(workspaceStorageId: string | undefined): OpenChatState {
+  const empty: OpenChatState = { selectedComposerIds: [], lastFocusedComposerIds: [], pinnedComposerIds: [] };
+  if (!workspaceStorageId) {
+    return empty;
+  }
+  const dbPath = path.join(workspaceStorageRoot(), workspaceStorageId, 'state.vscdb');
+  if (!fs.existsSync(dbPath)) {
+    return empty;
+  }
+  try {
+    const composerRow = queryGet(dbPath, "SELECT value AS v FROM ItemTable WHERE key = 'composer.composerData'");
+    const pinnedRow = queryGet(dbPath, "SELECT value AS v FROM ItemTable WHERE key = 'cursor/pinnedComposers'");
+    const out = { ...empty };
+    if (composerRow?.v != null) {
+      const text = blobToString(composerRow.v);
+      const data = JSON.parse(text) as { selectedComposerIds?: string[]; lastFocusedComposerIds?: string[] };
+      out.selectedComposerIds = data.selectedComposerIds ?? [];
+      out.lastFocusedComposerIds = data.lastFocusedComposerIds ?? [];
+    }
+    if (pinnedRow?.v != null) {
+      const text = blobToString(pinnedRow.v);
+      const data = JSON.parse(text) as string[];
+      out.pinnedComposerIds = Array.isArray(data) ? data : [];
+    }
+    return out;
+  } catch (err) {
+    console.warn('[cursor-chat-browser] readOpenChatState failed', err);
+    return empty;
+  }
+}
+
+function blobToString(value: unknown): string {
+  if (typeof value === 'string') {
+    return value;
+  }
+  if (value instanceof Uint8Array) {
+    return Buffer.from(value).toString('utf8');
+  }
+  if (Buffer.isBuffer(value)) {
+    return value.toString('utf8');
+  }
+  return String(value);
+}
+
+function parseHeaderValue(value: unknown): Partial<ChatHeader> & { name?: string; subtitle?: string; isDraft?: boolean; unifiedMode?: string } {
+  try {
+    const data = JSON.parse(blobToString(value)) as Record<string, unknown>;
+    return {
+      name: typeof data.name === 'string' ? data.name : '',
+      subtitle: typeof data.subtitle === 'string' ? data.subtitle : '',
+      isDraft: Boolean(data.isDraft),
+      unifiedMode: typeof data.unifiedMode === 'string' ? data.unifiedMode : '',
+    };
+  } catch {
+    return { name: '', subtitle: '', isDraft: false, unifiedMode: '' };
+  }
+}
+
+export function listComposerHeaders(workspaceId: string | undefined, includeAllWorkspaces: boolean): ChatHeader[] {
+  const dbPath = globalStateDbPath();
+  if (!fs.existsSync(dbPath)) {
+    return [];
+  }
+
+  let sql = `
+    SELECT composerId, workspaceId, createdAt, lastUpdatedAt, isArchived, isSubagent, value
+    FROM composerHeaders
+  `;
+  const params: string[] = [];
+  if (!includeAllWorkspaces && workspaceId) {
+    sql += ' WHERE workspaceId = ?';
+    params.push(workspaceId);
+  }
+  sql += ' ORDER BY lastUpdatedAt DESC';
+
+  const rows = queryAll(dbPath, sql, params);
+  const out: ChatHeader[] = [];
+  for (const row of rows) {
+    const parsed = parseHeaderValue(row.value);
+    out.push({
+      composerId: String(row.composerId),
+      workspaceId: String(row.workspaceId ?? ''),
+      name: parsed.name || '(untitled)',
+      subtitle: parsed.subtitle || '',
+      createdAt: Number(row.createdAt ?? 0),
+      lastUpdatedAt: Number(row.lastUpdatedAt ?? 0),
+      isDraft: Boolean(parsed.isDraft),
+      isArchivedCursor: Number(row.isArchived ?? 0) === 1,
+      isSubagent: Number(row.isSubagent ?? 0) === 1,
+      unifiedMode: parsed.unifiedMode || '',
+    });
+  }
+  return out;
+}
+
+export function escapeFtsQuery(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return '';
+  }
+  // Quote tokens so punctuation/titles don't break FTS5.
+  const tokens = trimmed
+    .split(/\s+/)
+    .map((t) => t.replace(/"/g, '""'))
+    .filter(Boolean)
+    .map((t) => `"${t}"*`);
+  return tokens.join(' AND ');
+}
+
+export interface SearchHit {
+  id: string;
+  title: string;
+  snippet: string;
+  updatedAt: number;
+}
+
+export function searchConversations(query: string, limit = 200): SearchHit[] {
+  const dbPath = conversationSearchDbPath();
+  if (!fs.existsSync(dbPath) || !query.trim()) {
+    return [];
+  }
+  const fts = escapeFtsQuery(query);
+  if (!fts) {
+    return [];
+  }
+  try {
+    const rows = queryAll(
+      dbPath,
+      `
+      SELECT c.id AS id, c.title AS title, c.updated_at AS updatedAt,
+             snippet(conversation_fts, 1, '[', ']', '…', 14) AS snip
+      FROM conversation_fts
+      JOIN conversations c ON c.fts_rowid = conversation_fts.rowid
+      WHERE conversation_fts MATCH ?
+      ORDER BY c.updated_at DESC
+      LIMIT ?
+      `,
+      [fts, limit]
+    );
+    return rows.map((r) => ({
+      id: String(r.id),
+      title: String(r.title ?? ''),
+      snippet: String(r.snip ?? ''),
+      updatedAt: Number(r.updatedAt ?? 0),
+    }));
+  } catch (err) {
+    console.warn('[cursor-chat-browser] searchConversations failed', err);
+    return [];
+  }
+}
+
+export function buildChatList(options: ListChatsOptions, metaById: Record<string, ChatMetadata>): ChatListItem[] {
+  const workspaceId = options.workspaceId;
+  const openState = readOpenChatState(workspaceId);
+  const selected = new Set(openState.selectedComposerIds);
+  const focused = new Set(openState.lastFocusedComposerIds);
+  const cursorPinned = new Set(openState.pinnedComposerIds);
+
+  let headers = listComposerHeaders(workspaceId, options.includeAllWorkspaces);
+
+  const searchHits = options.query.trim() ? searchConversations(options.query) : [];
+  const hitMap = new Map(searchHits.map((h) => [h.id, h]));
+
+  if (options.query.trim()) {
+    // Prefer FTS hits; also keep title-only matches from headers not in FTS.
+    const q = options.query.trim().toLowerCase();
+    const fromHeaders = headers.filter((h) => h.name.toLowerCase().includes(q) || h.subtitle.toLowerCase().includes(q));
+    const byId = new Map<string, ChatHeader>();
+    for (const h of headers) {
+      if (hitMap.has(h.composerId)) {
+        byId.set(h.composerId, h);
+      }
+    }
+    for (const h of fromHeaders) {
+      byId.set(h.composerId, h);
+    }
+    // Include FTS-only hits (other workspaces) when all-workspaces or when header missing
+    if (options.includeAllWorkspaces) {
+      for (const hit of searchHits) {
+        if (!byId.has(hit.id)) {
+          byId.set(hit.id, {
+            composerId: hit.id,
+            workspaceId: '',
+            name: hit.title || '(untitled)',
+            subtitle: '',
+            createdAt: hit.updatedAt,
+            lastUpdatedAt: hit.updatedAt,
+            isDraft: false,
+            isArchivedCursor: false,
+            isSubagent: false,
+            unifiedMode: '',
+          });
+        }
+      }
+    }
+    headers = Array.from(byId.values());
+  }
+
+  const items: ChatListItem[] = [];
+  for (const h of headers) {
+    const meta = metaById[h.composerId] ?? {};
+    if (!options.includeDrafts && h.isDraft) {
+      continue;
+    }
+    if (!options.includeArchived && (h.isArchivedCursor || meta.archived)) {
+      continue;
+    }
+    if (!options.includeSubagents && h.isSubagent) {
+      continue;
+    }
+    const pinned = Boolean(meta.pinned) || cursorPinned.has(h.composerId);
+    if (options.pinnedOnly && !pinned) {
+      continue;
+    }
+    const isOpen = selected.has(h.composerId) || focused.has(h.composerId);
+    if (options.openOnly && !isOpen) {
+      continue;
+    }
+    if (options.tagFilter) {
+      const tags = (meta.tags ?? []).map((t) => t.toLowerCase());
+      if (!tags.includes(options.tagFilter.toLowerCase())) {
+        continue;
+      }
+    }
+    items.push({
+      ...h,
+      isOpen,
+      isFocused: focused.has(h.composerId),
+      cursorPinned: cursorPinned.has(h.composerId),
+      meta: {
+        ...meta,
+        pinned,
+      },
+      searchSnippet: hitMap.get(h.composerId)?.snippet,
+    });
+  }
+
+  items.sort((a, b) => {
+    const ap = a.meta.pinned ? 1 : 0;
+    const bp = b.meta.pinned ? 1 : 0;
+    if (ap !== bp) {
+      return bp - ap;
+    }
+    return b.lastUpdatedAt - a.lastUpdatedAt;
+  });
+  return items;
+}
+
+export async function tryOpenComposer(composerId: string): Promise<{ ok: boolean; detail: string }> {
+  const attempts: Array<{ command: string; args: unknown[] }> = [
+    { command: 'composer.openComposer', args: [{ composerId }] },
+    { command: 'composer.openComposer', args: [composerId] },
+    { command: 'composer.focusComposer', args: [{ composerId }] },
+    { command: 'composer.focusComposer', args: [composerId] },
+  ];
+  for (const attempt of attempts) {
+    try {
+      await vscode.commands.executeCommand(attempt.command, ...attempt.args);
+      return { ok: true, detail: attempt.command };
+    } catch (err) {
+      // try next signature
+      void err;
+    }
+  }
+  return {
+    ok: false,
+    detail: 'No working composer.openComposer / focusComposer signature on this Cursor build. Browse/tag still works.',
+  };
+}

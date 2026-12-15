@@ -1,0 +1,10 @@
+{
+  "name": "cursor-chat-browser-plugin",
+  "version": "0.1.1",
+  "description": "Agent skills for tagging and organizing Cursor chats alongside the Chat Browser extension.",
+  "author": {
+    "name": "phohale"
+  },
+  "license": "MIT",
+  "keywords": ["chat", "history", "tags", "cursor", "sidebar"]
+}

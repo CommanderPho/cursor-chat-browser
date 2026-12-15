@@ -1,0 +1,96 @@
+{
+  "name": "cursor-chat-browser",
+  "displayName": "Cursor Chat Browser",
+  "description": "Chronological full-title Cursor chat browser with open-chat highlighting, pins, tags, and title/body search.",
+  "version": "0.1.0",
+  "publisher": "phohale",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "keywords": [
+    "cursor",
+    "chat",
+    "history",
+    "composer",
+    "tags",
+    "search"
+  ],
+  "activationEvents": [
+    "onView:cursorChatBrowser.chats",
+    "onCommand:cursorChatBrowser.focus",
+    "onCommand:cursorChatBrowser.refresh"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "cursorChatBrowser",
+          "title": "Chat Browser",
+          "icon": "media/chat-browser.svg"
+        }
+      ]
+    },
+    "views": {
+      "cursorChatBrowser": [
+        {
+          "type": "webview",
+          "id": "cursorChatBrowser.chats",
+          "name": "Chats"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "cursorChatBrowser.focus",
+        "title": "Chat Browser: Focus"
+      },
+      {
+        "command": "cursorChatBrowser.refresh",
+        "title": "Chat Browser: Refresh",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "cursorChatBrowser.togglePin",
+        "title": "Chat Browser: Toggle Pin"
+      },
+      {
+        "command": "cursorChatBrowser.editTags",
+        "title": "Chat Browser: Edit Tags"
+      },
+      {
+        "command": "cursorChatBrowser.openChat",
+        "title": "Chat Browser: Open Chat"
+      },
+      {
+        "command": "cursorChatBrowser.showAllWorkspaces",
+        "title": "Chat Browser: Toggle All Workspaces"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "cursorChatBrowser.refresh",
+          "when": "view == cursorChatBrowser.chats",
+          "group": "navigation"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "package": "vsce package",
+    "sync-plugin": "node scripts/sync-plugin.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/vscode": "^1.85.0",
+    "@vscode/vsce": "^2.22.0",
+    "typescript": "^5.3.0"
+  }
+}
