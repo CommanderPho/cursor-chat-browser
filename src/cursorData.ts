@@ -3,9 +3,22 @@ import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { queryAll, queryGet } from './sqliteReadonly';
-import type { ChatHeader, ChatListItem, ChatMetadata, ListChatsOptions, PreviewMode, WorkspaceLocation } from './types';
+import type {
+  ChatHeader,
+  ChatListItem,
+  ChatMetadata,
+  ListChatsOptions,
+  PreviewMode,
+  PreviewPart,
+  PreviewPartRole,
+  WorkspaceLocation,
+} from './types';
 
 const PREVIEW_CHARS = 240;
+/** Larger window so recent mode can split user vs agent turns. */
+const RECENT_TAIL_CHARS = 900;
+const RECENT_MAX_PARTS = 5;
+const RECENT_PART_CHARS = 140;
 
 function cursorUserDir(): string {
   return path.join(os.homedir(), 'AppData', 'Roaming', 'Cursor', 'User');
@@ -351,6 +364,61 @@ function extractInitialUserQuery(head: string): string | undefined {
   return t || undefined;
 }
 
+/** Cursor FTS bodies are newline-joined turns without roles; classify by agent speech patterns. */
+const AGENT_LINE_RE =
+  /^(I'll |I'|I will |Looking |Checking |Next |Done\.|Fixed:|Cause:|Implementing |Updating |Using |Confirmed|That |Here's |Here are |The |Saved |Reload |Restyled |Preview |No matching|Supermemory|Wiring |Group |Chat |Default |Types |Also |Good |Compile |Force |Mark )/i;
+
+function stripUserQueryTags(text: string): string {
+  return text
+    .replace(/<\/?user_query>/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function classifyParagraph(raw: string): PreviewPartRole {
+  const t = raw.trim();
+  if (/<user_query>/i.test(t) || /<\/user_query>/i.test(t)) {
+    return 'user';
+  }
+  if (AGENT_LINE_RE.test(t)) {
+    return 'agent';
+  }
+  // Long explanatory agent dumps (fixes, file lists) without a clear opener
+  if (t.length > 180 && /\b(Fixed:|Cause:|Files\b|Implemented|Reload the)/i.test(t)) {
+    return 'agent';
+  }
+  return 'user';
+}
+
+function parseRecentParts(tail: string, bodyLen: number): PreviewPart[] {
+  let text = tail;
+  if (bodyLen > text.length) {
+    const firstNl = text.indexOf('\n');
+    if (firstNl >= 0 && firstNl < 100) {
+      text = text.slice(firstNl + 1);
+    }
+  }
+  const paragraphs = text
+    .split('\n')
+    .map((p) => stripUserQueryTags(p))
+    .filter(Boolean);
+  const parts: PreviewPart[] = [];
+  for (const p of paragraphs) {
+    const role = classifyParagraph(p);
+    const clipped = truncatePreview(p, RECENT_PART_CHARS);
+    if (!clipped) {
+      continue;
+    }
+    const last = parts[parts.length - 1];
+    if (last && last.role === role) {
+      last.text = truncatePreview(`${last.text} ${clipped}`, RECENT_PART_CHARS * 2);
+    } else {
+      parts.push({ role, text: clipped });
+    }
+  }
+  return parts.slice(-RECENT_MAX_PARTS);
+}
+
 /** Batched head/tail substrings from conversation FTS (not full bodies). */
 export function loadConversationPreviews(ids: string[]): Map<string, ConversationPreview> {
   const out = new Map<string, ConversationPreview>();
@@ -379,7 +447,7 @@ export function loadConversationPreviews(ids: string[]): Map<string, Conversatio
         JOIN conversation_fts ON conversation_fts.rowid = c.fts_rowid
         WHERE c.id IN (${placeholders})
         `,
-        [PREVIEW_CHARS, PREVIEW_CHARS, PREVIEW_CHARS, PREVIEW_CHARS, ...chunk]
+        [PREVIEW_CHARS, RECENT_TAIL_CHARS, RECENT_TAIL_CHARS, RECENT_TAIL_CHARS, ...chunk]
       );
       for (const r of rows) {
         const id = String(r.id ?? '');
@@ -399,31 +467,42 @@ export function loadConversationPreviews(ids: string[]): Map<string, Conversatio
   return out;
 }
 
+interface ResolvedPreview {
+  listSummary?: string;
+  listSummaryParts?: PreviewPart[];
+}
+
 function resolveListSummary(
   mode: PreviewMode,
   subtitle: string,
   preview: ConversationPreview | undefined
-): string | undefined {
+): ResolvedPreview {
   if (mode === 'hidden') {
-    return undefined;
+    return {};
   }
   if (mode === 'activity') {
-    return subtitle || undefined;
+    return { listSummary: subtitle || undefined };
   }
   if (!preview || preview.bodyLen <= 0) {
-    return subtitle || undefined;
+    return { listSummary: subtitle || undefined };
   }
   if (mode === 'initial') {
     const fromTag = extractInitialUserQuery(preview.head);
     const text = fromTag || truncatePreview(preview.head);
-    return text || subtitle || undefined;
+    return { listSummary: text || subtitle || undefined };
   }
-  // recent
+  // recent — structured user/agent parts when possible
+  const parts = parseRecentParts(preview.tail, preview.bodyLen);
+  if (parts.length) {
+    return { listSummaryParts: parts };
+  }
   const text = truncatePreview(preview.tail);
   if (!text) {
-    return subtitle || undefined;
+    return { listSummary: subtitle || undefined };
   }
-  return preview.bodyLen > PREVIEW_CHARS ? '…' + text.replace(/^\…/, '') : text;
+  return {
+    listSummary: preview.bodyLen > RECENT_TAIL_CHARS ? '…' + text.replace(/^\…/, '') : text,
+  };
 }
 
 export function buildChatList(options: ListChatsOptions, metaById: Record<string, ChatMetadata>): ChatListItem[] {
@@ -475,7 +554,7 @@ export function buildChatList(options: ListChatsOptions, metaById: Record<string
     headers = Array.from(byId.values());
   }
 
-  const previewMode: PreviewMode = options.previewMode || 'activity';
+  const previewMode: PreviewMode = options.previewMode || 'recent';
   const filtered: Array<{
     h: ChatHeader;
     meta: ChatMetadata;
@@ -517,7 +596,7 @@ export function buildChatList(options: ListChatsOptions, metaById: Record<string
 
   const items: ChatListItem[] = filtered.map(({ h, meta, pinned, isOpen }) => {
     const loc = locations.get(h.workspaceId) ?? unknownWorkspaceLocation(h.workspaceId);
-    const listSummary = resolveListSummary(previewMode, h.subtitle, previewMap.get(h.composerId));
+    const resolved = resolveListSummary(previewMode, h.subtitle, previewMap.get(h.composerId));
     return {
       ...h,
       isOpen,
@@ -528,7 +607,8 @@ export function buildChatList(options: ListChatsOptions, metaById: Record<string
         pinned,
       },
       searchSnippet: hitMap.get(h.composerId)?.snippet,
-      listSummary,
+      listSummary: resolved.listSummary,
+      listSummaryParts: resolved.listSummaryParts,
       workspaceLabel: loc.workspaceLabel,
       folderLabel: loc.folderLabel,
     };

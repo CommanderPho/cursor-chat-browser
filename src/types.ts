@@ -7,6 +7,13 @@ export type GroupSortBy = ChatSortBy;
 /** Summary line under each chat title in the list. */
 export type PreviewMode = 'activity' | 'initial' | 'recent' | 'hidden';
 
+export type PreviewPartRole = 'user' | 'agent';
+
+export interface PreviewPart {
+  role: PreviewPartRole;
+  text: string;
+}
+
 export interface ChatHeader {
   composerId: string;
   workspaceId: string;
@@ -46,8 +53,10 @@ export interface ChatListItem extends ChatHeader {
   cursorPinned: boolean;
   meta: ChatMetadata;
   searchSnippet?: string;
-  /** Computed summary under the title (activity / prompt / recent); omit when hidden. */
+  /** Computed summary under the title (activity / prompt); omit when hidden or when parts are used. */
   listSummary?: string;
+  /** Structured recent preview (user vs agent). Preferred over listSummary when present. */
+  listSummaryParts?: PreviewPart[];
   workspaceLabel: string;
   folderLabel: string;
 }

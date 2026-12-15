@@ -96,7 +96,7 @@
             "End of the indexed conversation text",
             "Hide the summary line"
           ],
-          "default": "activity",
+          "default": "recent",
           "description": "Summary line under each chat title in the Chat Browser list."
         }
       }

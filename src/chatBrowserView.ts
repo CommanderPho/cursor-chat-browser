@@ -7,8 +7,8 @@ const SORT_BY_OPTIONS: ChatSortBy[] = ['updated', 'created', 'alpha'];
 const PREVIEW_MODE_OPTIONS: PreviewMode[] = ['activity', 'initial', 'recent', 'hidden'];
 
 function readPreviewModeSetting(): PreviewMode {
-  const raw = vscode.workspace.getConfiguration('cursorChatBrowser').get<string>('listPreview', 'activity');
-  return PREVIEW_MODE_OPTIONS.includes(raw as PreviewMode) ? (raw as PreviewMode) : 'activity';
+  const raw = vscode.workspace.getConfiguration('cursorChatBrowser').get<string>('listPreview', 'recent');
+  return PREVIEW_MODE_OPTIONS.includes(raw as PreviewMode) ? (raw as PreviewMode) : 'recent';
 }
 
 interface ViewFilters {
@@ -39,7 +39,7 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
     groupBy: 'workspace',
     chatSortBy: 'updated',
     groupSortBy: 'created',
-    previewMode: 'activity',
+    previewMode: 'recent',
   };
   private refreshTimer?: NodeJS.Timeout;
   private configSub?: vscode.Disposable;
@@ -198,8 +198,8 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
         break;
       }
       case 'setPreviewMode': {
-        const next = (msg.previewMode ?? 'activity') as PreviewMode;
-        this.filters.previewMode = PREVIEW_MODE_OPTIONS.includes(next) ? next : 'activity';
+        const next = (msg.previewMode ?? 'recent') as PreviewMode;
+        this.filters.previewMode = PREVIEW_MODE_OPTIONS.includes(next) ? next : 'recent';
         await vscode.workspace
           .getConfiguration('cursorChatBrowser')
           .update('listPreview', this.filters.previewMode, vscode.ConfigurationTarget.Global);
@@ -431,25 +431,76 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
       margin-top: 2px;
     }
     .snippet { opacity: 0.7; font-style: italic; }
+    .preview {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      margin-top: 4px;
+      margin-bottom: 2px;
+    }
+    .preview-line {
+      white-space: normal;
+      overflow-wrap: anywhere;
+      line-height: 1.35;
+    }
+    .preview-user {
+      font-size: 12px;
+      opacity: 0.92;
+      font-family: var(--vscode-font-family);
+    }
+    .preview-agent {
+      font-size: 10px;
+      opacity: 0.72;
+      font-family: var(--vscode-editor-font-family, Consolas, 'Courier New', monospace);
+      letter-spacing: 0.01em;
+    }
     .badges { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
     .badge {
       font-size: 10px;
-      padding: 1px 6px;
+      font-weight: 500;
+      padding: 0 6px;
+      line-height: 16px;
       border-radius: 999px;
-      background: var(--vscode-badge-background);
-      color: var(--vscode-badge-foreground);
+      border: none;
+      background: color-mix(in srgb, var(--vscode-badge-background) 65%, transparent);
+      color: var(--vscode-descriptionForeground, var(--vscode-badge-foreground));
+      opacity: 0.9;
+      pointer-events: none;
     }
-    .actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin-top: 8px;
+      padding-top: 7px;
+      border-top: 1px solid var(--vscode-widget-border, rgba(127,127,127,0.28));
+    }
     button {
       font-size: 11px;
-      padding: 2px 8px;
-      border-radius: 4px;
-      border: 1px solid var(--vscode-button-border, transparent);
+      font-weight: 500;
+      padding: 3px 10px;
+      min-height: 22px;
+      border-radius: 2px;
+      border: 1px solid var(--vscode-button-border, rgba(127,127,127,0.45));
       background: var(--vscode-button-secondaryBackground);
       color: var(--vscode-button-secondaryForeground);
       cursor: pointer;
+      box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.18);
     }
-    button:hover { filter: brightness(1.08); }
+    button:hover {
+      background: var(--vscode-button-secondaryHoverBackground, var(--vscode-button-secondaryBackground));
+      filter: brightness(1.1);
+    }
+    .actions button[data-act="open"] {
+      background: var(--vscode-button-background);
+      color: var(--vscode-button-foreground);
+      border-color: var(--vscode-button-border, transparent);
+      box-shadow: none;
+    }
+    .actions button[data-act="open"]:hover {
+      background: var(--vscode-button-hoverBackground, var(--vscode-button-background));
+      filter: none;
+    }
     .empty, .error { opacity: 0.8; padding: 12px 4px; }
     .error { color: var(--vscode-errorForeground); }
   </style>
@@ -489,9 +540,9 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
       </label>
       <label>Preview
         <select id="previewMode">
-          <option value="activity">Activity summary</option>
-          <option value="initial">Initial prompt</option>
           <option value="recent">Recent text</option>
+          <option value="initial">Initial prompt</option>
+          <option value="activity">Activity summary</option>
           <option value="hidden">Hidden</option>
         </select>
       </label>
@@ -574,6 +625,25 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
       return groups;
     }
 
+    function renderPreview(c) {
+      const parts = c.listSummaryParts;
+      if (parts && parts.length) {
+        return (
+          '<div class="preview">' +
+            parts.map((p) =>
+              '<div class="preview-line preview-' + (p.role === 'agent' ? 'agent' : 'user') + '">' +
+                escapeHtml(p.text) +
+              '</div>'
+            ).join('') +
+          '</div>'
+        );
+      }
+      if (c.listSummary) {
+        return '<div class="subtitle">' + escapeHtml(c.listSummary) + '</div>';
+      }
+      return '';
+    }
+
     function renderChatCard(c) {
       const tags = ((c.meta && c.meta.tags) || []).map((t) => '<span class="badge">#' + escapeHtml(t) + '</span>').join('');
       const badges = [
@@ -587,7 +657,7 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
       return (
         '<article class="chat' + (c.isOpen ? ' open' : '') + (c.isFocused ? ' focused' : '') + '" data-id="' + escapeAttr(c.composerId) + '">' +
           '<div class="title">' + escapeHtml(c.name || '(untitled)') + '</div>' +
-          (c.listSummary ? '<div class="subtitle">' + escapeHtml(c.listSummary) + '</div>' : '') +
+          renderPreview(c) +
           (c.searchSnippet ? '<div class="snippet">' + escapeHtml(c.searchSnippet) + '</div>' : '') +
           ((c.meta && c.meta.note) ? '<div class="note">' + escapeHtml(c.meta.note) + '</div>' : '') +
           '<div class="subtitle">' + escapeHtml(fmtTime(c.lastUpdatedAt)) + '</div>' +
@@ -609,7 +679,7 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
       const groupBy = f.groupBy || 'none';
       const chatSortBy = f.chatSortBy || 'updated';
       const groupSortBy = f.groupSortBy || 'created';
-      const previewMode = f.previewMode || 'activity';
+      const previewMode = f.previewMode || 'recent';
       searchEl.value = f.query || '';
       document.getElementById('pinnedOnly').checked = !!f.pinnedOnly;
       document.getElementById('openOnly').checked = !!f.openOnly;

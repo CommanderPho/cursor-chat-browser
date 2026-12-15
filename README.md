@@ -9,7 +9,7 @@ Chronological full-title Cursor chat browser (sidebar) with:
 - Default scope: **current workspace** (toggle “All workspaces”)
 - Group by **None**, **Workspace** (default), **Folder** (parent dir), **Tag**, or **Mode**
 - **Chats Sort-by** (Time Updated / Time Created / Alphabetical; default Time Updated); **Group Sort-By** when grouped (default Time Created)
-- **Preview** under each title: Activity summary (default), Initial prompt, Recent text, or Hidden (persisted as `cursorChatBrowser.listPreview`)
+- **Preview** under each title: Recent text (default; user vs agent styled), Activity summary, Initial prompt, or Hidden (persisted as `cursorChatBrowser.listPreview`)
 
 > Cursor-only. Relies on undocumented local SQLite layout and optional composer commands.
 
