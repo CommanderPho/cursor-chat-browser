@@ -1,5 +1,9 @@
 export type GroupByMode = 'none' | 'workspace' | 'folder' | 'tag' | 'mode';
 
+/** Time Updated / Time Created / Alphabetical */
+export type ChatSortBy = 'updated' | 'created' | 'alpha';
+export type GroupSortBy = ChatSortBy;
+
 export interface ChatHeader {
   composerId: string;
   workspaceId: string;
@@ -58,4 +62,5 @@ export interface ListChatsOptions {
   pinnedOnly: boolean;
   openOnly: boolean;
   tagFilter: string | undefined;
+  chatSortBy: ChatSortBy;
 }

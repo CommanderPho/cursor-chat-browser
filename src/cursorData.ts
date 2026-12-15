@@ -416,7 +416,15 @@ export function buildChatList(options: ListChatsOptions, metaById: Record<string
     if (ap !== bp) {
       return bp - ap;
     }
-    return b.lastUpdatedAt - a.lastUpdatedAt;
+    switch (options.chatSortBy) {
+      case 'created':
+        return b.createdAt - a.createdAt;
+      case 'alpha':
+        return (a.name || '').localeCompare(b.name || '', undefined, { sensitivity: 'base' });
+      case 'updated':
+      default:
+        return b.lastUpdatedAt - a.lastUpdatedAt;
+    }
   });
   return items;
 }

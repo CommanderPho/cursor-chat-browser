@@ -1,7 +1,9 @@
 import * as vscode from 'vscode';
 import { buildChatList, resolveCurrentWorkspaceStorageId, tryOpenComposer } from './cursorData';
 import { MetadataStore } from './metadataStore';
-import type { ChatListItem, GroupByMode, ListChatsOptions } from './types';
+import type { ChatListItem, ChatSortBy, GroupByMode, GroupSortBy, ListChatsOptions } from './types';
+
+const SORT_BY_OPTIONS: ChatSortBy[] = ['updated', 'created', 'alpha'];
 
 interface ViewFilters {
   query: string;
@@ -11,6 +13,8 @@ interface ViewFilters {
   includeDrafts: boolean;
   tagFilter: string;
   groupBy: GroupByMode;
+  chatSortBy: ChatSortBy;
+  groupSortBy: GroupSortBy;
 }
 
 export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
@@ -26,6 +30,8 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
     includeDrafts: false,
     tagFilter: '',
     groupBy: 'none',
+    chatSortBy: 'updated',
+    groupSortBy: 'created',
   };
   private refreshTimer?: NodeJS.Timeout;
 
@@ -73,6 +79,7 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
       pinnedOnly: this.filters.pinnedOnly,
       openOnly: this.filters.openOnly,
       tagFilter: this.filters.tagFilter || undefined,
+      chatSortBy: this.filters.chatSortBy,
     };
     let chats: ChatListItem[] = [];
     let error: string | undefined;
@@ -116,6 +123,8 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
     value?: boolean;
     tagFilter?: string;
     groupBy?: string;
+    chatSortBy?: string;
+    groupSortBy?: string;
   }): Promise<void> {
     switch (msg.type) {
       case 'ready':
@@ -152,6 +161,18 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
         const allowed: GroupByMode[] = ['none', 'workspace', 'folder', 'tag', 'mode'];
         const next = (msg.groupBy ?? 'none') as GroupByMode;
         this.filters.groupBy = allowed.includes(next) ? next : 'none';
+        this.refresh();
+        break;
+      }
+      case 'setChatSortBy': {
+        const next = (msg.chatSortBy ?? 'updated') as ChatSortBy;
+        this.filters.chatSortBy = SORT_BY_OPTIONS.includes(next) ? next : 'updated';
+        this.refresh();
+        break;
+      }
+      case 'setGroupSortBy': {
+        const next = (msg.groupSortBy ?? 'created') as GroupSortBy;
+        this.filters.groupSortBy = SORT_BY_OPTIONS.includes(next) ? next : 'created';
         this.refresh();
         break;
       }
@@ -370,6 +391,20 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
           <option value="mode">Mode</option>
         </select>
       </label>
+      <label>Chats Sort-by
+        <select id="chatSortBy">
+          <option value="updated">Time Updated</option>
+          <option value="created">Time Created</option>
+          <option value="alpha">Alphabetical</option>
+        </select>
+      </label>
+      <label id="groupSortRow" style="display:none">Group Sort-By
+        <select id="groupSortBy">
+          <option value="created">Time Created</option>
+          <option value="updated">Time Updated</option>
+          <option value="alpha">Alphabetical</option>
+        </select>
+      </label>
     </div>
     <input id="tagFilter" type="text" placeholder="Filter by tag…" />
     <div class="row">
@@ -416,7 +451,16 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
       return { key: '', label: '' };
     }
 
-    function partitionGroups(chats, groupBy) {
+    function groupMaxTime(items, field) {
+      let max = 0;
+      for (const c of items) {
+        const v = Number(c[field] || 0);
+        if (v > max) max = v;
+      }
+      return max;
+    }
+
+    function partitionGroups(chats, groupBy, groupSortBy) {
       if (!groupBy || groupBy === 'none') {
         return null;
       }
@@ -426,7 +470,18 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
         if (!map.has(info.key)) map.set(info.key, { label: info.label, items: [] });
         map.get(info.key).items.push(c);
       }
-      return Array.from(map.values()).sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }));
+      const groups = Array.from(map.values());
+      groups.sort((a, b) => {
+        if (groupSortBy === 'alpha') {
+          return a.label.localeCompare(b.label, undefined, { sensitivity: 'base' });
+        }
+        if (groupSortBy === 'updated') {
+          return groupMaxTime(b.items, 'lastUpdatedAt') - groupMaxTime(a.items, 'lastUpdatedAt');
+        }
+        // created (default)
+        return groupMaxTime(b.items, 'createdAt') - groupMaxTime(a.items, 'createdAt');
+      });
+      return groups;
     }
 
     function renderChatCard(c) {
@@ -462,12 +517,17 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
       const chats = state.chats || [];
       const f = state.filters || {};
       const groupBy = f.groupBy || 'none';
+      const chatSortBy = f.chatSortBy || 'updated';
+      const groupSortBy = f.groupSortBy || 'created';
       searchEl.value = f.query || '';
       document.getElementById('pinnedOnly').checked = !!f.pinnedOnly;
       document.getElementById('openOnly').checked = !!f.openOnly;
       document.getElementById('allWs').checked = !!f.includeAllWorkspaces;
       document.getElementById('drafts').checked = !!f.includeDrafts;
       document.getElementById('groupBy').value = groupBy;
+      document.getElementById('chatSortBy').value = chatSortBy;
+      document.getElementById('groupSortBy').value = groupSortBy;
+      document.getElementById('groupSortRow').style.display = groupBy === 'none' ? 'none' : '';
       document.getElementById('tagFilter').value = f.tagFilter || '';
 
       metaEl.textContent = (state.error ? '' : (chats.length + ' chats'))
@@ -484,7 +544,7 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
         return;
       }
 
-      const groups = partitionGroups(chats, groupBy);
+      const groups = partitionGroups(chats, groupBy, groupSortBy);
       if (!groups) {
         listEl.innerHTML = chats.map(renderChatCard).join('');
         return;
@@ -525,6 +585,8 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
       collapsedGroups.clear();
       post('setGroupBy', { groupBy: e.target.value });
     });
+    document.getElementById('chatSortBy').addEventListener('change', (e) => post('setChatSortBy', { chatSortBy: e.target.value }));
+    document.getElementById('groupSortBy').addEventListener('change', (e) => post('setGroupSortBy', { groupSortBy: e.target.value }));
     document.getElementById('tagFilter').addEventListener('change', (e) => post('setTagFilter', { tagFilter: e.target.value.trim() }));
     document.getElementById('refreshBtn').addEventListener('click', () => post('refresh'));
 
