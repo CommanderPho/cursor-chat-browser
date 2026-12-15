@@ -7,6 +7,7 @@ Chronological full-title Cursor chat browser (sidebar) with:
 - Pins, tags, notes, archive (sidecar metadata — does **not** write Cursor’s DB)
 - Search across **titles + conversation contents** via Cursor’s `conversation-search.db` FTS index
 - Default scope: **current workspace** (toggle “All workspaces”)
+- Group by **None**, **Workspace**, **Folder** (parent dir), **Tag**, or **Mode**
 
 > Cursor-only. Relies on undocumented local SQLite layout and optional composer commands.
 

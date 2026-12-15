@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { buildChatList, resolveCurrentWorkspaceStorageId, tryOpenComposer } from './cursorData';
 import { MetadataStore } from './metadataStore';
-import type { ChatListItem, ListChatsOptions } from './types';
+import type { ChatListItem, GroupByMode, ListChatsOptions } from './types';
 
 interface ViewFilters {
   query: string;
@@ -10,6 +10,7 @@ interface ViewFilters {
   includeAllWorkspaces: boolean;
   includeDrafts: boolean;
   tagFilter: string;
+  groupBy: GroupByMode;
 }
 
 export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
@@ -24,6 +25,7 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
     includeAllWorkspaces: false,
     includeDrafts: false,
     tagFilter: '',
+    groupBy: 'none',
   };
   private refreshTimer?: NodeJS.Timeout;
 
@@ -105,7 +107,16 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
     }, 4000);
   }
 
-  private async onMessage(msg: { type?: string; composerId?: string; query?: string; tags?: string; note?: string; value?: boolean; tagFilter?: string }): Promise<void> {
+  private async onMessage(msg: {
+    type?: string;
+    composerId?: string;
+    query?: string;
+    tags?: string;
+    note?: string;
+    value?: boolean;
+    tagFilter?: string;
+    groupBy?: string;
+  }): Promise<void> {
     switch (msg.type) {
       case 'ready':
         this.refresh();
@@ -137,6 +148,13 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
         this.filters.tagFilter = msg.tagFilter ?? '';
         this.refresh();
         break;
+      case 'setGroupBy': {
+        const allowed: GroupByMode[] = ['none', 'workspace', 'folder', 'tag', 'mode'];
+        const next = (msg.groupBy ?? 'none') as GroupByMode;
+        this.filters.groupBy = allowed.includes(next) ? next : 'none';
+        this.refresh();
+        break;
+      }
       case 'togglePin':
         if (msg.composerId) {
           this.meta.togglePin(msg.composerId);
@@ -247,12 +265,42 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
     }
     .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     label { display: inline-flex; gap: 4px; align-items: center; font-size: 11px; opacity: 0.9; }
+    select {
+      font-size: 11px;
+      padding: 2px 6px;
+      border-radius: 4px;
+      border: 1px solid var(--vscode-dropdown-border, var(--vscode-input-border, transparent));
+      background: var(--vscode-dropdown-background, var(--vscode-input-background));
+      color: var(--vscode-dropdown-foreground, var(--vscode-input-foreground));
+    }
     .meta {
       font-size: 11px;
       opacity: 0.75;
       margin-bottom: 6px;
     }
     .list { display: flex; flex-direction: column; gap: 6px; }
+    .group { display: flex; flex-direction: column; gap: 6px; }
+    .group-header {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      width: 100%;
+      text-align: left;
+      padding: 4px 6px;
+      font-size: 11px;
+      font-weight: 600;
+      border-radius: var(--radius);
+      border: none;
+      background: transparent;
+      color: var(--vscode-sideBarSectionHeader-foreground, var(--vscode-foreground));
+      cursor: pointer;
+      opacity: 0.95;
+    }
+    .group-header:hover { background: var(--vscode-list-hoverBackground, rgba(127,127,127,0.12)); }
+    .group-chevron { width: 1em; opacity: 0.7; }
+    .group-count { font-weight: 400; opacity: 0.65; margin-left: auto; }
+    .group-body { display: flex; flex-direction: column; gap: 6px; }
+    .group.collapsed .group-body { display: none; }
     .chat {
       border: 1px solid var(--vscode-widget-border, rgba(127,127,127,0.3));
       border-radius: var(--radius);
@@ -312,6 +360,17 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
       <label><input id="allWs" type="checkbox" /> All workspaces</label>
       <label><input id="drafts" type="checkbox" /> Drafts</label>
     </div>
+    <div class="row">
+      <label>Group by
+        <select id="groupBy">
+          <option value="none">None</option>
+          <option value="workspace">Workspace</option>
+          <option value="folder">Folder</option>
+          <option value="tag">Tag</option>
+          <option value="mode">Mode</option>
+        </select>
+      </label>
+    </div>
     <input id="tagFilter" type="text" placeholder="Filter by tag…" />
     <div class="row">
       <button id="refreshBtn" type="button">Refresh</button>
@@ -324,6 +383,7 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
     const searchEl = document.getElementById('search');
     const listEl = document.getElementById('list');
     const metaEl = document.getElementById('meta');
+    const collapsedGroups = new Set();
     let searchTimer;
 
     function post(type, payload = {}) {
@@ -335,18 +395,84 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
       try { return new Date(ms).toLocaleString(); } catch { return String(ms); }
     }
 
+    function groupInfoFor(chat, groupBy) {
+      if (groupBy === 'workspace') {
+        const label = chat.workspaceLabel || (chat.workspaceId ? ('Workspace ' + String(chat.workspaceId).slice(0, 8)) : 'No workspace');
+        return { key: 'ws:' + (chat.workspaceId || label), label };
+      }
+      if (groupBy === 'folder') {
+        const label = chat.folderLabel || 'Unknown folder';
+        return { key: 'folder:' + label, label };
+      }
+      if (groupBy === 'tag') {
+        const tags = (chat.meta && chat.meta.tags) || [];
+        const label = tags.length ? tags[0] : 'Untagged';
+        return { key: 'tag:' + label.toLowerCase(), label };
+      }
+      if (groupBy === 'mode') {
+        const label = chat.unifiedMode || 'Unknown mode';
+        return { key: 'mode:' + label.toLowerCase(), label };
+      }
+      return { key: '', label: '' };
+    }
+
+    function partitionGroups(chats, groupBy) {
+      if (!groupBy || groupBy === 'none') {
+        return null;
+      }
+      const map = new Map();
+      for (const c of chats) {
+        const info = groupInfoFor(c, groupBy);
+        if (!map.has(info.key)) map.set(info.key, { label: info.label, items: [] });
+        map.get(info.key).items.push(c);
+      }
+      return Array.from(map.values()).sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }));
+    }
+
+    function renderChatCard(c) {
+      const tags = ((c.meta && c.meta.tags) || []).map((t) => '<span class="badge">#' + escapeHtml(t) + '</span>').join('');
+      const badges = [
+        c.isOpen ? '<span class="badge">open</span>' : '',
+        c.isFocused ? '<span class="badge">focused</span>' : '',
+        (c.meta && c.meta.pinned) ? '<span class="badge">pinned</span>' : '',
+        c.cursorPinned ? '<span class="badge">cursor-pin</span>' : '',
+        c.unifiedMode ? '<span class="badge">' + escapeHtml(c.unifiedMode) + '</span>' : '',
+        tags
+      ].join('');
+      return (
+        '<article class="chat' + (c.isOpen ? ' open' : '') + (c.isFocused ? ' focused' : '') + '" data-id="' + escapeAttr(c.composerId) + '">' +
+          '<div class="title">' + escapeHtml(c.name || '(untitled)') + '</div>' +
+          (c.subtitle ? '<div class="subtitle">' + escapeHtml(c.subtitle) + '</div>' : '') +
+          (c.searchSnippet ? '<div class="snippet">' + escapeHtml(c.searchSnippet) + '</div>' : '') +
+          ((c.meta && c.meta.note) ? '<div class="note">' + escapeHtml(c.meta.note) + '</div>' : '') +
+          '<div class="subtitle">' + escapeHtml(fmtTime(c.lastUpdatedAt)) + '</div>' +
+          '<div class="badges">' + badges + '</div>' +
+          '<div class="actions">' +
+            '<button data-act="open" type="button">Open</button>' +
+            '<button data-act="pin" type="button">Pin</button>' +
+            '<button data-act="tags" type="button">Tags</button>' +
+            '<button data-act="note" type="button">Note</button>' +
+            '<button data-act="archive" type="button">Archive</button>' +
+          '</div>' +
+        '</article>'
+      );
+    }
+
     function render(state) {
       const chats = state.chats || [];
       const f = state.filters || {};
+      const groupBy = f.groupBy || 'none';
       searchEl.value = f.query || '';
       document.getElementById('pinnedOnly').checked = !!f.pinnedOnly;
       document.getElementById('openOnly').checked = !!f.openOnly;
       document.getElementById('allWs').checked = !!f.includeAllWorkspaces;
       document.getElementById('drafts').checked = !!f.includeDrafts;
+      document.getElementById('groupBy').value = groupBy;
       document.getElementById('tagFilter').value = f.tagFilter || '';
 
       metaEl.textContent = (state.error ? '' : (chats.length + ' chats'))
         + (state.workspaceId ? (' · ws ' + state.workspaceId.slice(0, 8)) : ' · no workspace id')
+        + (groupBy !== 'none' ? (' · by ' + groupBy) : '')
         + ' · open: ' + (state.openConfidence || 'unknown');
 
       if (state.error) {
@@ -358,32 +484,24 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
         return;
       }
 
-      listEl.innerHTML = chats.map((c) => {
-        const tags = ((c.meta && c.meta.tags) || []).map((t) => '<span class="badge">#' + escapeHtml(t) + '</span>').join('');
-        const badges = [
-          c.isOpen ? '<span class="badge">open</span>' : '',
-          c.isFocused ? '<span class="badge">focused</span>' : '',
-          (c.meta && c.meta.pinned) ? '<span class="badge">pinned</span>' : '',
-          c.cursorPinned ? '<span class="badge">cursor-pin</span>' : '',
-          c.unifiedMode ? '<span class="badge">' + escapeHtml(c.unifiedMode) + '</span>' : '',
-          tags
-        ].join('');
+      const groups = partitionGroups(chats, groupBy);
+      if (!groups) {
+        listEl.innerHTML = chats.map(renderChatCard).join('');
+        return;
+      }
+
+      listEl.innerHTML = groups.map((g) => {
+        const collapsed = collapsedGroups.has(g.label);
+        const chevron = collapsed ? '▸' : '▾';
         return (
-          '<article class="chat' + (c.isOpen ? ' open' : '') + (c.isFocused ? ' focused' : '') + '" data-id="' + escapeAttr(c.composerId) + '">' +
-            '<div class="title">' + escapeHtml(c.name || '(untitled)') + '</div>' +
-            (c.subtitle ? '<div class="subtitle">' + escapeHtml(c.subtitle) + '</div>' : '') +
-            (c.searchSnippet ? '<div class="snippet">' + escapeHtml(c.searchSnippet) + '</div>' : '') +
-            ((c.meta && c.meta.note) ? '<div class="note">' + escapeHtml(c.meta.note) + '</div>' : '') +
-            '<div class="subtitle">' + escapeHtml(fmtTime(c.lastUpdatedAt)) + '</div>' +
-            '<div class="badges">' + badges + '</div>' +
-            '<div class="actions">' +
-              '<button data-act="open" type="button">Open</button>' +
-              '<button data-act="pin" type="button">Pin</button>' +
-              '<button data-act="tags" type="button">Tags</button>' +
-              '<button data-act="note" type="button">Note</button>' +
-              '<button data-act="archive" type="button">Archive</button>' +
-            '</div>' +
-          '</article>'
+          '<section class="group' + (collapsed ? ' collapsed' : '') + '" data-group="' + escapeAttr(g.label) + '">' +
+            '<button class="group-header" type="button" data-act="toggle-group">' +
+              '<span class="group-chevron">' + chevron + '</span>' +
+              '<span>' + escapeHtml(g.label) + '</span>' +
+              '<span class="group-count">' + g.items.length + '</span>' +
+            '</button>' +
+            '<div class="group-body">' + g.items.map(renderChatCard).join('') + '</div>' +
+          '</section>'
         );
       }).join('');
     }
@@ -403,10 +521,27 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
     document.getElementById('openOnly').addEventListener('change', (e) => post('setOpenOnly', { value: e.target.checked }));
     document.getElementById('allWs').addEventListener('change', (e) => post('setIncludeAllWorkspaces', { value: e.target.checked }));
     document.getElementById('drafts').addEventListener('change', (e) => post('setIncludeDrafts', { value: e.target.checked }));
+    document.getElementById('groupBy').addEventListener('change', (e) => {
+      collapsedGroups.clear();
+      post('setGroupBy', { groupBy: e.target.value });
+    });
     document.getElementById('tagFilter').addEventListener('change', (e) => post('setTagFilter', { tagFilter: e.target.value.trim() }));
     document.getElementById('refreshBtn').addEventListener('click', () => post('refresh'));
 
     listEl.addEventListener('click', (e) => {
+      const groupBtn = e.target.closest('button[data-act="toggle-group"]');
+      if (groupBtn) {
+        const section = groupBtn.closest('.group');
+        if (!section) return;
+        const label = section.getAttribute('data-group') || '';
+        if (collapsedGroups.has(label)) collapsedGroups.delete(label);
+        else collapsedGroups.add(label);
+        section.classList.toggle('collapsed');
+        const chevron = groupBtn.querySelector('.group-chevron');
+        if (chevron) chevron.textContent = section.classList.contains('collapsed') ? '▸' : '▾';
+        e.stopPropagation();
+        return;
+      }
       const btn = e.target.closest('button[data-act]');
       const card = e.target.closest('.chat');
       if (!card) return;

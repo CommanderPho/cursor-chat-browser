@@ -1,3 +1,5 @@
+export type GroupByMode = 'none' | 'workspace' | 'folder' | 'tag' | 'mode';
+
 export interface ChatHeader {
   composerId: string;
   workspaceId: string;
@@ -9,6 +11,17 @@ export interface ChatHeader {
   isArchivedCursor: boolean;
   isSubagent: boolean;
   unifiedMode: string;
+}
+
+export interface WorkspaceLocation {
+  id: string;
+  kind: 'folder' | 'workspace' | 'unknown';
+  /** Absolute fs path when known. */
+  fsPath?: string;
+  /** Label for Group by Workspace (folder basename or .code-workspace name). */
+  workspaceLabel: string;
+  /** Label for Group by Folder (containing folder basename). */
+  folderLabel: string;
 }
 
 export interface ChatMetadata {
@@ -26,6 +39,8 @@ export interface ChatListItem extends ChatHeader {
   cursorPinned: boolean;
   meta: ChatMetadata;
   searchSnippet?: string;
+  workspaceLabel: string;
+  folderLabel: string;
 }
 
 export interface MetadataFile {

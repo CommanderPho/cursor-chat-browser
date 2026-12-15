@@ -3,7 +3,7 @@ import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { queryAll, queryGet } from './sqliteReadonly';
-import type { ChatHeader, ChatListItem, ChatMetadata, ListChatsOptions } from './types';
+import type { ChatHeader, ChatListItem, ChatMetadata, ListChatsOptions, WorkspaceLocation } from './types';
 
 function cursorUserDir(): string {
   return path.join(os.homedir(), 'AppData', 'Roaming', 'Cursor', 'User');
@@ -53,12 +53,94 @@ function fileUriToFsPath(uri: string): string | undefined {
   return undefined;
 }
 
-export function resolveCurrentWorkspaceStorageId(): string | undefined {
+function unknownWorkspaceLocation(id: string): WorkspaceLocation {
+  const short = id ? id.slice(0, 8) : 'unknown';
+  return {
+    id,
+    kind: 'unknown',
+    workspaceLabel: id ? `Workspace ${short}` : 'No workspace',
+    folderLabel: 'Unknown folder',
+  };
+}
+
+function locationFromWorkspaceJson(id: string, raw: { folder?: string; workspace?: string }): WorkspaceLocation {
+  if (raw.workspace) {
+    const fsPath = fileUriToFsPath(raw.workspace);
+    if (fsPath) {
+      const base = path.basename(fsPath);
+      const parent = path.basename(path.dirname(fsPath));
+      return {
+        id,
+        kind: 'workspace',
+        fsPath,
+        workspaceLabel: base || fsPath,
+        folderLabel: parent || base || 'Unknown folder',
+      };
+    }
+  }
+  if (raw.folder) {
+    const fsPath = fileUriToFsPath(raw.folder);
+    if (fsPath) {
+      const base = path.basename(fsPath);
+      const parent = path.basename(path.dirname(fsPath));
+      return {
+        id,
+        kind: 'folder',
+        fsPath,
+        workspaceLabel: base || fsPath,
+        folderLabel: parent || base || 'Unknown folder',
+      };
+    }
+  }
+  return unknownWorkspaceLocation(id);
+}
+
+let workspaceLocationCache: Map<string, WorkspaceLocation> | undefined;
+
+/** Map Cursor workspaceStorage ids → folder / .code-workspace labels. */
+export function loadWorkspaceLocations(): Map<string, WorkspaceLocation> {
+  if (workspaceLocationCache) {
+    return workspaceLocationCache;
+  }
+  const map = new Map<string, WorkspaceLocation>();
   const root = workspaceStorageRoot();
   if (!fs.existsSync(root)) {
-    return undefined;
+    workspaceLocationCache = map;
+    return map;
   }
+  for (const dir of fs.readdirSync(root, { withFileTypes: true })) {
+    if (!dir.isDirectory()) {
+      continue;
+    }
+    const wjsonPath = path.join(root, dir.name, 'workspace.json');
+    if (!fs.existsSync(wjsonPath)) {
+      map.set(dir.name, unknownWorkspaceLocation(dir.name));
+      continue;
+    }
+    try {
+      const raw = JSON.parse(fs.readFileSync(wjsonPath, 'utf8')) as { folder?: string; workspace?: string };
+      map.set(dir.name, locationFromWorkspaceJson(dir.name, raw));
+    } catch {
+      map.set(dir.name, unknownWorkspaceLocation(dir.name));
+    }
+  }
+  workspaceLocationCache = map;
+  return map;
+}
 
+export function clearWorkspaceLocationCache(): void {
+  workspaceLocationCache = undefined;
+}
+
+export function resolveWorkspaceLocation(workspaceId: string | undefined): WorkspaceLocation {
+  if (!workspaceId) {
+    return unknownWorkspaceLocation('');
+  }
+  const map = loadWorkspaceLocations();
+  return map.get(workspaceId) ?? unknownWorkspaceLocation(workspaceId);
+}
+
+export function resolveCurrentWorkspaceStorageId(): string | undefined {
   const candidates = new Set<string>();
   if (vscode.workspace.workspaceFile) {
     candidates.add(normalizeFsPath(vscode.workspace.workspaceFile.fsPath));
@@ -71,25 +153,9 @@ export function resolveCurrentWorkspaceStorageId(): string | undefined {
     return undefined;
   }
 
-  for (const dir of fs.readdirSync(root, { withFileTypes: true })) {
-    if (!dir.isDirectory()) {
-      continue;
-    }
-    const wjsonPath = path.join(root, dir.name, 'workspace.json');
-    if (!fs.existsSync(wjsonPath)) {
-      continue;
-    }
-    try {
-      const raw = JSON.parse(fs.readFileSync(wjsonPath, 'utf8')) as { folder?: string; workspace?: string };
-      const targets = [raw.folder, raw.workspace].filter(Boolean) as string[];
-      for (const t of targets) {
-        const fsPath = fileUriToFsPath(t);
-        if (fsPath && candidates.has(fsPath)) {
-          return dir.name;
-        }
-      }
-    } catch {
-      // ignore malformed workspace.json
+  for (const loc of loadWorkspaceLocations().values()) {
+    if (loc.fsPath && candidates.has(normalizeFsPath(loc.fsPath))) {
+      return loc.id;
     }
   }
 
@@ -254,11 +320,13 @@ export function searchConversations(query: string, limit = 200): SearchHit[] {
 }
 
 export function buildChatList(options: ListChatsOptions, metaById: Record<string, ChatMetadata>): ChatListItem[] {
+  clearWorkspaceLocationCache();
   const workspaceId = options.workspaceId;
   const openState = readOpenChatState(workspaceId);
   const selected = new Set(openState.selectedComposerIds);
   const focused = new Set(openState.lastFocusedComposerIds);
   const cursorPinned = new Set(openState.pinnedComposerIds);
+  const locations = loadWorkspaceLocations();
 
   let headers = listComposerHeaders(workspaceId, options.includeAllWorkspaces);
 
@@ -326,6 +394,7 @@ export function buildChatList(options: ListChatsOptions, metaById: Record<string
         continue;
       }
     }
+    const loc = locations.get(h.workspaceId) ?? unknownWorkspaceLocation(h.workspaceId);
     items.push({
       ...h,
       isOpen,
@@ -336,6 +405,8 @@ export function buildChatList(options: ListChatsOptions, metaById: Record<string
         pinned,
       },
       searchSnippet: hitMap.get(h.composerId)?.snippet,
+      workspaceLabel: loc.workspaceLabel,
+      folderLabel: loc.folderLabel,
     });
   }
 
