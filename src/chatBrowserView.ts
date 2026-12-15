@@ -29,7 +29,7 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
     includeAllWorkspaces: false,
     includeDrafts: false,
     tagFilter: '',
-    groupBy: 'none',
+    groupBy: 'workspace',
     chatSortBy: 'updated',
     groupSortBy: 'created',
   };
