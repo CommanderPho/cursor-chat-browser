@@ -45,7 +45,7 @@ Then reload the window. That copies `plugin/` → `~/.cursor/plugins/local/curso
 
 Open highlighting uses `selectedComposerIds` / `lastFocusedComposerIds` (best-effort; can be stale after close).
 
-Click-to-open tries undocumented `composer.openComposer` / `composer.focusComposer`. If those fail on your Cursor build, browse/tag/search still work.
+Click-to-open uses undocumented `composer.openComposer` with `(composerId, { view: 'pane' })` (then editor-tab fallback) and verifies the chat appears selected. If those fail on your Cursor build, browse/tag/search still work.
 
 ## Privacy / safety
 

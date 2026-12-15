@@ -429,24 +429,85 @@ export function buildChatList(options: ListChatsOptions, metaById: Record<string
   return items;
 }
 
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function composerIdInEditorUri(composerId: string): boolean {
+  const uri = vscode.window.activeTextEditor?.document.uri;
+  if (!uri) {
+    return false;
+  }
+  return (
+    uri.path === composerId ||
+    uri.path.endsWith(`/${composerId}`) ||
+    uri.toString().includes(composerId)
+  );
+}
+
+async function isComposerOpenNow(composerId: string): Promise<boolean> {
+  const workspaceId = resolveCurrentWorkspaceStorageId();
+  const open = readOpenChatState(workspaceId);
+  if (open.selectedComposerIds.includes(composerId) || open.lastFocusedComposerIds.includes(composerId)) {
+    return true;
+  }
+  if (composerIdInEditorUri(composerId)) {
+    return true;
+  }
+  try {
+    const selected = await vscode.commands.executeCommand<unknown>('composer.getOrderedSelectedComposerIds');
+    if (Array.isArray(selected) && selected.includes(composerId)) {
+      return true;
+    }
+  } catch {
+    // command may not exist on this Cursor build
+  }
+  return false;
+}
+
+/**
+ * Reopen an existing Composer/Agent chat.
+ * Cursor's executeCommand often resolves without throwing on bad args, so we must
+ * try known-good signatures and verify the chat is actually selected/focused.
+ */
 export async function tryOpenComposer(composerId: string): Promise<{ ok: boolean; detail: string }> {
-  const attempts: Array<{ command: string; args: unknown[] }> = [
-    { command: 'composer.openComposer', args: [{ composerId }] },
-    { command: 'composer.openComposer', args: [composerId] },
-    { command: 'composer.focusComposer', args: [{ composerId }] },
-    { command: 'composer.focusComposer', args: [composerId] },
+  const commands = await vscode.commands.getCommands(true);
+  if (!commands.includes('composer.openComposer')) {
+    return {
+      ok: false,
+      detail: 'composer.openComposer is not available on this Cursor build. Browse/tag still works.',
+    };
+  }
+
+  // Verified on recent Cursor builds: (id, { view: 'pane' | 'editor' }).
+  // Do NOT treat a bare `{ composerId }` object as success — it no-ops without throwing.
+  const openAttempts: unknown[][] = [
+    [composerId, { view: 'pane' }],
+    [composerId, { view: 'editor', openInNewTab: true }],
+    [composerId],
   ];
-  for (const attempt of attempts) {
+
+  for (const args of openAttempts) {
     try {
-      await vscode.commands.executeCommand(attempt.command, ...attempt.args);
-      return { ok: true, detail: attempt.command };
-    } catch (err) {
+      await vscode.commands.executeCommand('composer.openComposer', ...args);
+      if (commands.includes('composer.focusComposer')) {
+        try {
+          await vscode.commands.executeCommand('composer.focusComposer', composerId);
+        } catch {
+          // focus is best-effort after open
+        }
+      }
+      await delay(200);
+      if (await isComposerOpenNow(composerId)) {
+        return { ok: true, detail: `composer.openComposer ${JSON.stringify(args.slice(1))}` };
+      }
+    } catch {
       // try next signature
-      void err;
     }
   }
+
   return {
     ok: false,
-    detail: 'No working composer.openComposer / focusComposer signature on this Cursor build. Browse/tag still works.',
+    detail: 'Could not open chat with composer.openComposer (tried pane/editor views). Browse/tag still works.',
   };
 }
