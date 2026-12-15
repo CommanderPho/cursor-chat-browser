@@ -5,7 +5,7 @@ Chronological full-title Cursor chat browser (sidebar) with:
 - Full titles (no truncation like the built-in Chat History popover)
 - Highlight for chats that appear open in the current workspace
 - Pins, tags, notes, archive (sidecar metadata — does **not** write Cursor’s DB)
-- Search across **titles + conversation contents** via Cursor’s `conversation-search.db` FTS index
+- Search across **titles + conversation contents** via Cursor’s `conversation-search.db` FTS index; filter tags with `tag:name` or `tag:a-*-wild` in the same box
 - Default scope: **current workspace** (toggle “All workspaces”)
 - Group by **None**, **Workspace** (default), **Folder** (parent dir), **Tag**, or **Mode**
 - **Chats Sort-by** (Time Updated / Time Created / Alphabetical; default Time Updated); **Group Sort-By** when grouped (default Time Created)

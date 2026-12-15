@@ -75,7 +75,6 @@ export interface ListChatsOptions {
   query: string;
   pinnedOnly: boolean;
   openOnly: boolean;
-  tagFilter: string | undefined;
   chatSortBy: ChatSortBy;
   previewMode: PreviewMode;
 }

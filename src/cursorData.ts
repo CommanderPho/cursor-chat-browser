@@ -292,6 +292,37 @@ export function escapeFtsQuery(raw: string): string {
   return tokens.join(' AND ');
 }
 
+/** Pull `tag:foo` / `tag:a-*-bar` tokens out of the search box; remainder is title/body text. */
+export function parseSearchQuery(raw: string): { textQuery: string; tagPatterns: string[] } {
+  const tagPatterns: string[] = [];
+  const textParts: string[] = [];
+  for (const token of raw.trim().split(/\s+/).filter(Boolean)) {
+    const m = /^tag:(.+)$/i.exec(token);
+    if (m?.[1]) {
+      tagPatterns.push(m[1].toLowerCase());
+    } else {
+      textParts.push(token);
+    }
+  }
+  return { textQuery: textParts.join(' '), tagPatterns };
+}
+
+function tagMatchesPattern(tag: string, pattern: string): boolean {
+  if (!pattern.includes('*')) {
+    return tag === pattern;
+  }
+  const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+  return new RegExp(`^${escaped}$`, 'i').test(tag);
+}
+
+function chatMatchesTagPatterns(tags: string[], patterns: string[]): boolean {
+  if (!patterns.length) {
+    return true;
+  }
+  const lower = tags.map((t) => t.toLowerCase());
+  return patterns.every((p) => lower.some((t) => tagMatchesPattern(t, p)));
+}
+
 export interface SearchHit {
   id: string;
   title: string;
@@ -516,12 +547,13 @@ export function buildChatList(options: ListChatsOptions, metaById: Record<string
 
   let headers = listComposerHeaders(workspaceId, options.includeAllWorkspaces);
 
-  const searchHits = options.query.trim() ? searchConversations(options.query) : [];
+  const { textQuery, tagPatterns } = parseSearchQuery(options.query);
+  const searchHits = textQuery ? searchConversations(textQuery) : [];
   const hitMap = new Map(searchHits.map((h) => [h.id, h]));
 
-  if (options.query.trim()) {
+  if (textQuery) {
     // Prefer FTS hits; also keep title-only matches from headers not in FTS.
-    const q = options.query.trim().toLowerCase();
+    const q = textQuery.toLowerCase();
     const fromHeaders = headers.filter((h) => h.name.toLowerCase().includes(q) || h.subtitle.toLowerCase().includes(q));
     const byId = new Map<string, ChatHeader>();
     for (const h of headers) {
@@ -580,11 +612,8 @@ export function buildChatList(options: ListChatsOptions, metaById: Record<string
     if (options.openOnly && !isOpen) {
       continue;
     }
-    if (options.tagFilter) {
-      const tags = (meta.tags ?? []).map((t) => t.toLowerCase());
-      if (!tags.includes(options.tagFilter.toLowerCase())) {
-        continue;
-      }
+    if (tagPatterns.length && !chatMatchesTagPatterns(meta.tags ?? [], tagPatterns)) {
+      continue;
     }
     filtered.push({ h, meta, pinned, isOpen });
   }

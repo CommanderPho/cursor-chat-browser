@@ -17,7 +17,6 @@ interface ViewFilters {
   openOnly: boolean;
   includeAllWorkspaces: boolean;
   includeDrafts: boolean;
-  tagFilter: string;
   groupBy: GroupByMode;
   chatSortBy: ChatSortBy;
   groupSortBy: GroupSortBy;
@@ -35,7 +34,6 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
     openOnly: false,
     includeAllWorkspaces: false,
     includeDrafts: false,
-    tagFilter: '',
     groupBy: 'workspace',
     chatSortBy: 'updated',
     groupSortBy: 'created',
@@ -97,7 +95,6 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
       query: this.filters.query,
       pinnedOnly: this.filters.pinnedOnly,
       openOnly: this.filters.openOnly,
-      tagFilter: this.filters.tagFilter || undefined,
       chatSortBy: this.filters.chatSortBy,
       previewMode: this.filters.previewMode,
     };
@@ -141,7 +138,6 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
     tags?: string;
     note?: string;
     value?: boolean;
-    tagFilter?: string;
     groupBy?: string;
     chatSortBy?: string;
     groupSortBy?: string;
@@ -172,10 +168,6 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
         break;
       case 'setIncludeDrafts':
         this.filters.includeDrafts = Boolean(msg.value);
-        this.refresh();
-        break;
-      case 'setTagFilter':
-        this.filters.tagFilter = msg.tagFilter ?? '';
         this.refresh();
         break;
       case 'setGroupBy': {
@@ -507,7 +499,7 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
 </head>
 <body>
   <div class="toolbar">
-    <input id="search" type="search" placeholder="Search titles + contents…" />
+    <input id="search" type="search" placeholder="Search titles + contents… (tag:name or tag:a-*-wild)" />
     <div class="row">
       <label><input id="pinnedOnly" type="checkbox" /> Pinned</label>
       <label><input id="openOnly" type="checkbox" /> Open</label>
@@ -547,7 +539,6 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
         </select>
       </label>
     </div>
-    <input id="tagFilter" type="text" placeholder="Filter by tag…" />
     <div class="row">
       <button id="refreshBtn" type="button">Refresh</button>
     </div>
@@ -690,7 +681,6 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
       document.getElementById('groupSortBy').value = groupSortBy;
       document.getElementById('previewMode').value = previewMode;
       document.getElementById('groupSortRow').style.display = groupBy === 'none' ? 'none' : '';
-      document.getElementById('tagFilter').value = f.tagFilter || '';
 
       metaEl.textContent = (state.error ? '' : (chats.length + ' chats'))
         + (state.workspaceId ? (' · ws ' + state.workspaceId.slice(0, 8)) : ' · no workspace id')
@@ -749,7 +739,6 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
     document.getElementById('chatSortBy').addEventListener('change', (e) => post('setChatSortBy', { chatSortBy: e.target.value }));
     document.getElementById('groupSortBy').addEventListener('change', (e) => post('setGroupSortBy', { groupSortBy: e.target.value }));
     document.getElementById('previewMode').addEventListener('change', (e) => post('setPreviewMode', { previewMode: e.target.value }));
-    document.getElementById('tagFilter').addEventListener('change', (e) => post('setTagFilter', { tagFilter: e.target.value.trim() }));
     document.getElementById('refreshBtn').addEventListener('click', () => post('refresh'));
 
     listEl.addEventListener('click', (e) => {
