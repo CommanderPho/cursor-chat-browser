@@ -78,6 +78,28 @@
           "group": "navigation"
         }
       ]
+    },
+    "configuration": {
+      "title": "Cursor Chat Browser",
+      "properties": {
+        "cursorChatBrowser.listPreview": {
+          "type": "string",
+          "enum": [
+            "activity",
+            "initial",
+            "recent",
+            "hidden"
+          ],
+          "enumDescriptions": [
+            "Cursor activity summary (files read/edited)",
+            "Start of the conversation (usually the first user prompt)",
+            "End of the indexed conversation text",
+            "Hide the summary line"
+          ],
+          "default": "activity",
+          "description": "Summary line under each chat title in the Chat Browser list."
+        }
+      }
     }
   },
   "scripts": {

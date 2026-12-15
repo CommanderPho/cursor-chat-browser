@@ -1,9 +1,15 @@
 import * as vscode from 'vscode';
 import { buildChatList, resolveCurrentWorkspaceStorageId, tryOpenComposer } from './cursorData';
 import { MetadataStore } from './metadataStore';
-import type { ChatListItem, ChatSortBy, GroupByMode, GroupSortBy, ListChatsOptions } from './types';
+import type { ChatListItem, ChatSortBy, GroupByMode, GroupSortBy, ListChatsOptions, PreviewMode } from './types';
 
 const SORT_BY_OPTIONS: ChatSortBy[] = ['updated', 'created', 'alpha'];
+const PREVIEW_MODE_OPTIONS: PreviewMode[] = ['activity', 'initial', 'recent', 'hidden'];
+
+function readPreviewModeSetting(): PreviewMode {
+  const raw = vscode.workspace.getConfiguration('cursorChatBrowser').get<string>('listPreview', 'activity');
+  return PREVIEW_MODE_OPTIONS.includes(raw as PreviewMode) ? (raw as PreviewMode) : 'activity';
+}
 
 interface ViewFilters {
   query: string;
@@ -15,6 +21,7 @@ interface ViewFilters {
   groupBy: GroupByMode;
   chatSortBy: ChatSortBy;
   groupSortBy: GroupSortBy;
+  previewMode: PreviewMode;
 }
 
 export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
@@ -32,11 +39,14 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
     groupBy: 'workspace',
     chatSortBy: 'updated',
     groupSortBy: 'created',
+    previewMode: 'activity',
   };
   private refreshTimer?: NodeJS.Timeout;
+  private configSub?: vscode.Disposable;
 
   constructor(private readonly extensionUri: vscode.Uri, meta?: MetadataStore) {
     this.meta = meta ?? new MetadataStore();
+    this.filters.previewMode = readPreviewModeSetting();
   }
 
   resolveWebviewView(webviewView: vscode.WebviewView, _context: vscode.WebviewViewResolveContext, _token: vscode.CancellationToken): void {
@@ -54,6 +64,14 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
         this.refresh();
       }
     });
+    this.configSub?.dispose();
+    this.configSub = vscode.workspace.onDidChangeConfiguration((e) => {
+      if (!e.affectsConfiguration('cursorChatBrowser.listPreview')) {
+        return;
+      }
+      this.filters.previewMode = readPreviewModeSetting();
+      this.refresh();
+    });
     this.refresh();
     this.startAutoRefresh();
   }
@@ -62,6 +80,7 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
     if (this.refreshTimer) {
       clearInterval(this.refreshTimer);
     }
+    this.configSub?.dispose();
   }
 
   refresh(): void {
@@ -80,6 +99,7 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
       openOnly: this.filters.openOnly,
       tagFilter: this.filters.tagFilter || undefined,
       chatSortBy: this.filters.chatSortBy,
+      previewMode: this.filters.previewMode,
     };
     let chats: ChatListItem[] = [];
     let error: string | undefined;
@@ -125,6 +145,7 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
     groupBy?: string;
     chatSortBy?: string;
     groupSortBy?: string;
+    previewMode?: string;
   }): Promise<void> {
     switch (msg.type) {
       case 'ready':
@@ -173,6 +194,15 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
       case 'setGroupSortBy': {
         const next = (msg.groupSortBy ?? 'created') as GroupSortBy;
         this.filters.groupSortBy = SORT_BY_OPTIONS.includes(next) ? next : 'created';
+        this.refresh();
+        break;
+      }
+      case 'setPreviewMode': {
+        const next = (msg.previewMode ?? 'activity') as PreviewMode;
+        this.filters.previewMode = PREVIEW_MODE_OPTIONS.includes(next) ? next : 'activity';
+        await vscode.workspace
+          .getConfiguration('cursorChatBrowser')
+          .update('listPreview', this.filters.previewMode, vscode.ConfigurationTarget.Global);
         this.refresh();
         break;
       }
@@ -457,6 +487,14 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
           <option value="alpha">Alphabetical</option>
         </select>
       </label>
+      <label>Preview
+        <select id="previewMode">
+          <option value="activity">Activity summary</option>
+          <option value="initial">Initial prompt</option>
+          <option value="recent">Recent text</option>
+          <option value="hidden">Hidden</option>
+        </select>
+      </label>
     </div>
     <input id="tagFilter" type="text" placeholder="Filter by tag…" />
     <div class="row">
@@ -549,7 +587,7 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
       return (
         '<article class="chat' + (c.isOpen ? ' open' : '') + (c.isFocused ? ' focused' : '') + '" data-id="' + escapeAttr(c.composerId) + '">' +
           '<div class="title">' + escapeHtml(c.name || '(untitled)') + '</div>' +
-          (c.subtitle ? '<div class="subtitle">' + escapeHtml(c.subtitle) + '</div>' : '') +
+          (c.listSummary ? '<div class="subtitle">' + escapeHtml(c.listSummary) + '</div>' : '') +
           (c.searchSnippet ? '<div class="snippet">' + escapeHtml(c.searchSnippet) + '</div>' : '') +
           ((c.meta && c.meta.note) ? '<div class="note">' + escapeHtml(c.meta.note) + '</div>' : '') +
           '<div class="subtitle">' + escapeHtml(fmtTime(c.lastUpdatedAt)) + '</div>' +
@@ -571,6 +609,7 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
       const groupBy = f.groupBy || 'none';
       const chatSortBy = f.chatSortBy || 'updated';
       const groupSortBy = f.groupSortBy || 'created';
+      const previewMode = f.previewMode || 'activity';
       searchEl.value = f.query || '';
       document.getElementById('pinnedOnly').checked = !!f.pinnedOnly;
       document.getElementById('openOnly').checked = !!f.openOnly;
@@ -579,6 +618,7 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
       document.getElementById('groupBy').value = groupBy;
       document.getElementById('chatSortBy').value = chatSortBy;
       document.getElementById('groupSortBy').value = groupSortBy;
+      document.getElementById('previewMode').value = previewMode;
       document.getElementById('groupSortRow').style.display = groupBy === 'none' ? 'none' : '';
       document.getElementById('tagFilter').value = f.tagFilter || '';
 
@@ -638,6 +678,7 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
     });
     document.getElementById('chatSortBy').addEventListener('change', (e) => post('setChatSortBy', { chatSortBy: e.target.value }));
     document.getElementById('groupSortBy').addEventListener('change', (e) => post('setGroupSortBy', { groupSortBy: e.target.value }));
+    document.getElementById('previewMode').addEventListener('change', (e) => post('setPreviewMode', { previewMode: e.target.value }));
     document.getElementById('tagFilter').addEventListener('change', (e) => post('setTagFilter', { tagFilter: e.target.value.trim() }));
     document.getElementById('refreshBtn').addEventListener('click', () => post('refresh'));
 

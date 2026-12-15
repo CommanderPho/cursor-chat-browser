@@ -3,7 +3,9 @@ import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { queryAll, queryGet } from './sqliteReadonly';
-import type { ChatHeader, ChatListItem, ChatMetadata, ListChatsOptions, WorkspaceLocation } from './types';
+import type { ChatHeader, ChatListItem, ChatMetadata, ListChatsOptions, PreviewMode, WorkspaceLocation } from './types';
+
+const PREVIEW_CHARS = 240;
 
 function cursorUserDir(): string {
   return path.join(os.homedir(), 'AppData', 'Roaming', 'Cursor', 'User');
@@ -319,6 +321,111 @@ export function searchConversations(query: string, limit = 200): SearchHit[] {
   }
 }
 
+export interface ConversationPreview {
+  head: string;
+  tail: string;
+  bodyLen: number;
+}
+
+function collapseWs(s: string): string {
+  return s.replace(/\s+/g, ' ').trim();
+}
+
+function truncatePreview(s: string, max = PREVIEW_CHARS): string {
+  const t = collapseWs(s);
+  if (t.length <= max) {
+    return t;
+  }
+  return t.slice(0, max - 1).trimEnd() + '…';
+}
+
+function extractInitialUserQuery(head: string): string | undefined {
+  const open = head.indexOf('<user_query>');
+  if (open < 0 || open > 80) {
+    return undefined;
+  }
+  const start = open + '<user_query>'.length;
+  const close = head.indexOf('</user_query>', start);
+  const raw = close >= 0 ? head.slice(start, close) : head.slice(start);
+  const t = truncatePreview(raw);
+  return t || undefined;
+}
+
+/** Batched head/tail substrings from conversation FTS (not full bodies). */
+export function loadConversationPreviews(ids: string[]): Map<string, ConversationPreview> {
+  const out = new Map<string, ConversationPreview>();
+  const dbPath = conversationSearchDbPath();
+  if (!ids.length || !fs.existsSync(dbPath)) {
+    return out;
+  }
+  const unique = Array.from(new Set(ids.filter(Boolean)));
+  const chunkSize = 400;
+  try {
+    for (let i = 0; i < unique.length; i += chunkSize) {
+      const chunk = unique.slice(i, i + chunkSize);
+      const placeholders = chunk.map(() => '?').join(',');
+      const rows = queryAll(
+        dbPath,
+        `
+        SELECT c.id AS id,
+               length(conversation_fts.body) AS bodyLen,
+               substr(conversation_fts.body, 1, ?) AS head,
+               CASE
+                 WHEN length(conversation_fts.body) > ?
+                 THEN substr(conversation_fts.body, length(conversation_fts.body) - ? + 1, ?)
+                 ELSE conversation_fts.body
+               END AS tail
+        FROM conversations c
+        JOIN conversation_fts ON conversation_fts.rowid = c.fts_rowid
+        WHERE c.id IN (${placeholders})
+        `,
+        [PREVIEW_CHARS, PREVIEW_CHARS, PREVIEW_CHARS, PREVIEW_CHARS, ...chunk]
+      );
+      for (const r of rows) {
+        const id = String(r.id ?? '');
+        if (!id) {
+          continue;
+        }
+        out.set(id, {
+          head: String(r.head ?? ''),
+          tail: String(r.tail ?? ''),
+          bodyLen: Number(r.bodyLen ?? 0),
+        });
+      }
+    }
+  } catch (err) {
+    console.warn('[cursor-chat-browser] loadConversationPreviews failed', err);
+  }
+  return out;
+}
+
+function resolveListSummary(
+  mode: PreviewMode,
+  subtitle: string,
+  preview: ConversationPreview | undefined
+): string | undefined {
+  if (mode === 'hidden') {
+    return undefined;
+  }
+  if (mode === 'activity') {
+    return subtitle || undefined;
+  }
+  if (!preview || preview.bodyLen <= 0) {
+    return subtitle || undefined;
+  }
+  if (mode === 'initial') {
+    const fromTag = extractInitialUserQuery(preview.head);
+    const text = fromTag || truncatePreview(preview.head);
+    return text || subtitle || undefined;
+  }
+  // recent
+  const text = truncatePreview(preview.tail);
+  if (!text) {
+    return subtitle || undefined;
+  }
+  return preview.bodyLen > PREVIEW_CHARS ? '…' + text.replace(/^\…/, '') : text;
+}
+
 export function buildChatList(options: ListChatsOptions, metaById: Record<string, ChatMetadata>): ChatListItem[] {
   clearWorkspaceLocationCache();
   const workspaceId = options.workspaceId;
@@ -368,7 +475,13 @@ export function buildChatList(options: ListChatsOptions, metaById: Record<string
     headers = Array.from(byId.values());
   }
 
-  const items: ChatListItem[] = [];
+  const previewMode: PreviewMode = options.previewMode || 'activity';
+  const filtered: Array<{
+    h: ChatHeader;
+    meta: ChatMetadata;
+    pinned: boolean;
+    isOpen: boolean;
+  }> = [];
   for (const h of headers) {
     const meta = metaById[h.composerId] ?? {};
     if (!options.includeDrafts && h.isDraft) {
@@ -394,8 +507,18 @@ export function buildChatList(options: ListChatsOptions, metaById: Record<string
         continue;
       }
     }
+    filtered.push({ h, meta, pinned, isOpen });
+  }
+
+  const needFts = previewMode === 'initial' || previewMode === 'recent';
+  const previewMap = needFts
+    ? loadConversationPreviews(filtered.map((f) => f.h.composerId))
+    : new Map<string, ConversationPreview>();
+
+  const items: ChatListItem[] = filtered.map(({ h, meta, pinned, isOpen }) => {
     const loc = locations.get(h.workspaceId) ?? unknownWorkspaceLocation(h.workspaceId);
-    items.push({
+    const listSummary = resolveListSummary(previewMode, h.subtitle, previewMap.get(h.composerId));
+    return {
       ...h,
       isOpen,
       isFocused: focused.has(h.composerId),
@@ -405,10 +528,11 @@ export function buildChatList(options: ListChatsOptions, metaById: Record<string
         pinned,
       },
       searchSnippet: hitMap.get(h.composerId)?.snippet,
+      listSummary,
       workspaceLabel: loc.workspaceLabel,
       folderLabel: loc.folderLabel,
-    });
-  }
+    };
+  });
 
   items.sort((a, b) => {
     const ap = a.meta.pinned ? 1 : 0;

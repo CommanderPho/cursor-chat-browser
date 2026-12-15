@@ -4,6 +4,9 @@ export type GroupByMode = 'none' | 'workspace' | 'folder' | 'tag' | 'mode';
 export type ChatSortBy = 'updated' | 'created' | 'alpha';
 export type GroupSortBy = ChatSortBy;
 
+/** Summary line under each chat title in the list. */
+export type PreviewMode = 'activity' | 'initial' | 'recent' | 'hidden';
+
 export interface ChatHeader {
   composerId: string;
   workspaceId: string;
@@ -43,6 +46,8 @@ export interface ChatListItem extends ChatHeader {
   cursorPinned: boolean;
   meta: ChatMetadata;
   searchSnippet?: string;
+  /** Computed summary under the title (activity / prompt / recent); omit when hidden. */
+  listSummary?: string;
   workspaceLabel: string;
   folderLabel: string;
 }
@@ -63,4 +68,5 @@ export interface ListChatsOptions {
   openOnly: boolean;
   tagFilter: string | undefined;
   chatSortBy: ChatSortBy;
+  previewMode: PreviewMode;
 }
