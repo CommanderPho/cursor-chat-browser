@@ -8,6 +8,7 @@ All notable changes to the Cursor Chat Browser extension will be documented in t
 
 - **Open as Editor** on each chat card, separate from **Open** (agent pane)
 - **Tags** on Chats Sort-by (untagged chats last; same tags keep newest-updated first)
+- Group by Tag keeps the **Untagged** group last for every Group Sort-By
 
 ## [0.1.0] - 2026-12-15
 

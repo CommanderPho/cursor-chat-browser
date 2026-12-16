@@ -667,6 +667,13 @@ export function buildChatList(options: ListChatsOptions, metaById: Record<string
   });
 
   items.sort((a, b) => {
+    if (options.chatSortBy === 'tags') {
+      const aUntagged = !a.meta.tags?.length;
+      const bUntagged = !b.meta.tags?.length;
+      if (aUntagged !== bUntagged) {
+        return aUntagged ? 1 : -1;
+      }
+    }
     const ap = a.meta.pinned ? 1 : 0;
     const bp = b.meta.pinned ? 1 : 0;
     if (ap !== bp) {

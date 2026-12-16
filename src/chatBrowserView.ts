@@ -578,8 +578,9 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
       }
       if (groupBy === 'tag') {
         const tags = (chat.meta && chat.meta.tags) || [];
-        const label = tags.length ? tags[0] : 'Untagged';
-        return { key: 'tag:' + label.toLowerCase(), label };
+        const untagged = tags.length === 0;
+        const label = untagged ? 'Untagged' : tags[0];
+        return { key: 'tag:' + label.toLowerCase(), label, untagged };
       }
       if (groupBy === 'mode') {
         const label = chat.unifiedMode || 'Unknown mode';
@@ -604,11 +605,15 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
       const map = new Map();
       for (const c of chats) {
         const info = groupInfoFor(c, groupBy);
-        if (!map.has(info.key)) map.set(info.key, { label: info.label, items: [] });
+        if (!map.has(info.key)) map.set(info.key, { label: info.label, items: [], untagged: !!info.untagged });
+        else if (info.untagged) map.get(info.key).untagged = true;
         map.get(info.key).items.push(c);
       }
       const groups = Array.from(map.values());
       groups.sort((a, b) => {
+        if (groupBy === 'tag' && a.untagged !== b.untagged) {
+          return a.untagged ? 1 : -1;
+        }
         if (groupSortBy === 'alpha') {
           return a.label.localeCompare(b.label, undefined, { sensitivity: 'base' });
         }
