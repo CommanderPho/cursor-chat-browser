@@ -2,6 +2,12 @@
 
 All notable changes to the Cursor Chat Browser extension will be documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- **Open as Editor** on each chat card, separate from **Open** (agent pane)
+
 ## [0.1.0] - 2026-12-15
 
 ### Added

@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { buildChatList, resolveCurrentWorkspaceStorageId, tryOpenComposer } from './cursorData';
+import { buildChatList, resolveCurrentWorkspaceStorageId, tryOpenComposer, type ComposerOpenView } from './cursorData';
 import { MetadataStore } from './metadataStore';
 import type { ChatListItem, ChatSortBy, GroupByMode, GroupSortBy, ListChatsOptions, PreviewMode } from './types';
 
@@ -142,6 +142,7 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
     chatSortBy?: string;
     groupSortBy?: string;
     previewMode?: string;
+    view?: string;
   }): Promise<void> {
     switch (msg.type) {
       case 'ready':
@@ -222,7 +223,8 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
         break;
       case 'openChat':
         if (msg.composerId) {
-          await this.openChat(msg.composerId);
+          const view: ComposerOpenView = msg.view === 'editor' ? 'editor' : 'pane';
+          await this.openChat(msg.composerId, view);
         }
         break;
       default:
@@ -259,11 +261,12 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
     this.refresh();
   }
 
-  private async openChat(composerId: string): Promise<void> {
+  private async openChat(composerId: string, view: ComposerOpenView = 'pane'): Promise<void> {
     this.meta.markOpened(composerId);
-    const result = await tryOpenComposer(composerId);
+    const result = await tryOpenComposer(composerId, view);
     if (!result.ok) {
-      void vscode.window.showWarningMessage(`Chat Browser: could not open chat. ${result.detail}`);
+      const where = view === 'editor' ? 'as an editor' : 'in the agent pane';
+      void vscode.window.showWarningMessage(`Chat Browser: could not open chat ${where}. ${result.detail}`);
     }
     this.refresh();
   }
@@ -655,6 +658,7 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
           '<div class="badges">' + badges + '</div>' +
           '<div class="actions">' +
             '<button data-act="open" type="button">Open</button>' +
+            '<button data-act="open-editor" type="button">Open as Editor</button>' +
             '<button data-act="pin" type="button">Pin</button>' +
             '<button data-act="tags" type="button">Tags</button>' +
             '<button data-act="note" type="button">Note</button>' +
@@ -760,7 +764,8 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
       const id = card.getAttribute('data-id');
       if (btn) {
         const act = btn.getAttribute('data-act');
-        if (act === 'open') post('openChat', { composerId: id });
+        if (act === 'open') post('openChat', { composerId: id, view: 'pane' });
+        if (act === 'open-editor') post('openChat', { composerId: id, view: 'editor' });
         if (act === 'pin') post('togglePin', { composerId: id });
         if (act === 'tags') post('editTags', { composerId: id });
         if (act === 'note') post('editNote', { composerId: id });
@@ -768,7 +773,7 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
         e.stopPropagation();
         return;
       }
-      post('openChat', { composerId: id });
+      post('openChat', { composerId: id, view: 'pane' });
     });
 
     window.addEventListener('message', (event) => {

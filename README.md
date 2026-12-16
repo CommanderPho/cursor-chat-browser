@@ -48,7 +48,7 @@ Then reload the window. That copies `plugin/` → `~/.cursor/plugins/local/curso
 
 Open highlighting uses `selectedComposerIds` / `lastFocusedComposerIds` (best-effort; can be stale after close).
 
-Click-to-open uses undocumented `composer.openComposer` with `(composerId, { view: 'pane' })` (then editor-tab fallback) and verifies the chat appears selected. If those fail on your Cursor build, browse/tag/search still work.
+**Open** (button or card click) uses undocumented `composer.openComposer` with `(composerId, { view: 'pane' })` and verifies the chat is selected in the agent pane. **Open as Editor** uses `(composerId, { view: 'editor', openInNewTab: true })` and verifies an editor tab. If those fail on your Cursor build, browse/tag/search still work.
 
 ## Privacy / safety
 

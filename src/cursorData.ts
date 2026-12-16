@@ -666,11 +666,9 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function composerIdInEditorUri(composerId: string): boolean {
-  const uri = vscode.window.activeTextEditor?.document.uri;
-  if (!uri) {
-    return false;
-  }
+export type ComposerOpenView = 'pane' | 'editor';
+
+function uriMatchesComposer(uri: vscode.Uri, composerId: string): boolean {
   return (
     uri.path === composerId ||
     uri.path.endsWith(`/${composerId}`) ||
@@ -678,13 +676,39 @@ function composerIdInEditorUri(composerId: string): boolean {
   );
 }
 
-async function isComposerOpenNow(composerId: string): Promise<boolean> {
+function valueMatchesComposer(value: unknown, composerId: string): boolean {
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
+  if ('scheme' in value && 'path' in value && typeof (value as vscode.Uri).toString === 'function') {
+    return uriMatchesComposer(value as vscode.Uri, composerId);
+  }
+  const record = value as Record<string, unknown>;
+  for (const key of ['uri', 'modified', 'original']) {
+    if (valueMatchesComposer(record[key], composerId)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** True when a composer editor tab is open. Pane selection does not count. */
+function composerIdInEditorTab(composerId: string): boolean {
+  for (const group of vscode.window.tabGroups.all) {
+    for (const tab of group.tabs) {
+      if (valueMatchesComposer(tab.input, composerId)) {
+        return true;
+      }
+    }
+  }
+  const uri = vscode.window.activeTextEditor?.document.uri;
+  return uri ? uriMatchesComposer(uri, composerId) : false;
+}
+
+async function isComposerSelectedInPane(composerId: string): Promise<boolean> {
   const workspaceId = resolveCurrentWorkspaceStorageId();
   const open = readOpenChatState(workspaceId);
   if (open.selectedComposerIds.includes(composerId) || open.lastFocusedComposerIds.includes(composerId)) {
-    return true;
-  }
-  if (composerIdInEditorUri(composerId)) {
     return true;
   }
   try {
@@ -699,11 +723,14 @@ async function isComposerOpenNow(composerId: string): Promise<boolean> {
 }
 
 /**
- * Reopen an existing Composer/Agent chat.
+ * Reopen an existing Composer/Agent chat in the agent pane or an editor tab.
  * Cursor's executeCommand often resolves without throwing on bad args, so we must
- * try known-good signatures and verify the chat is actually selected/focused.
+ * try known-good signatures and verify the chat actually opened in that view.
  */
-export async function tryOpenComposer(composerId: string): Promise<{ ok: boolean; detail: string }> {
+export async function tryOpenComposer(
+  composerId: string,
+  view: ComposerOpenView = 'pane',
+): Promise<{ ok: boolean; detail: string }> {
   const commands = await vscode.commands.getCommands(true);
   if (!commands.includes('composer.openComposer')) {
     return {
@@ -714,24 +741,33 @@ export async function tryOpenComposer(composerId: string): Promise<{ ok: boolean
 
   // Verified on recent Cursor builds: (id, { view: 'pane' | 'editor' }).
   // Do NOT treat a bare `{ composerId }` object as success — it no-ops without throwing.
-  const openAttempts: unknown[][] = [
-    [composerId, { view: 'pane' }],
-    [composerId, { view: 'editor', openInNewTab: true }],
-    [composerId],
-  ];
+  const openAttempts: unknown[][] =
+    view === 'editor'
+      ? [
+          [composerId, { view: 'editor', openInNewTab: true }],
+          [composerId, { view: 'editor' }],
+        ]
+      : [
+          [composerId, { view: 'pane' }],
+          [composerId],
+        ];
 
   for (const args of openAttempts) {
     try {
       await vscode.commands.executeCommand('composer.openComposer', ...args);
-      if (commands.includes('composer.focusComposer')) {
+      if (view === 'pane' && commands.includes('composer.focusComposer')) {
         try {
           await vscode.commands.executeCommand('composer.focusComposer', composerId);
         } catch {
-          // focus is best-effort after open
+          // focus is best-effort after a pane open; skip it for editor opens
         }
       }
       await delay(200);
-      if (await isComposerOpenNow(composerId)) {
+      const opened =
+        view === 'editor'
+          ? composerIdInEditorTab(composerId)
+          : await isComposerSelectedInPane(composerId);
+      if (opened) {
         return { ok: true, detail: `composer.openComposer ${JSON.stringify(args.slice(1))}` };
       }
     } catch {
@@ -739,8 +775,9 @@ export async function tryOpenComposer(composerId: string): Promise<{ ok: boolean
     }
   }
 
+  const tried = view === 'editor' ? 'editor view' : 'pane view';
   return {
     ok: false,
-    detail: 'Could not open chat with composer.openComposer (tried pane/editor views). Browse/tag still works.',
+    detail: `Could not open chat with composer.openComposer (${tried}). Browse/tag still works.`,
   };
 }
