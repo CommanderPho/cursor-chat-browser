@@ -8,7 +8,7 @@ Chronological full-title Cursor chat browser (sidebar) with:
 - Highlight for chats that appear open in the current workspace
 - Pins, tags, notes, archive (sidecar metadata — does **not** write Cursor’s DB)
 - Search across **titles + conversation contents** via Cursor’s `conversation-search.db` FTS index; filter tags with `tag:name` or `tag:a-*-wild` in the same box
-- Default scope: **current workspace** (toggle “All workspaces”)
+- Default scope: **current workspace**, including the open workspace file, each root folder, and nested Cursor stores up to `cursorChatBrowser.workspaceScanDepth` levels (default 3; rescan with **Chat Browser: Rescan Workspace Chats**); toggle “All workspaces” for every chat
 - Group by **None**, **Workspace** (default), **Folder** (parent dir), **Tag**, or **Mode**
 - **Chats Sort-by** (Time Updated / Time Created / Alphabetical / Tags; default Time Updated); **Group Sort-By** when grouped (default Time Created)
 - **Preview** under each title: Recent text (default; user vs agent styled), Activity summary, Initial prompt, or Hidden (persisted as `cursorChatBrowser.listPreview`)

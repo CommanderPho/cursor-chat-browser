@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { buildChatList, resolveCurrentWorkspaceStorageId, tryOpenComposer, type ComposerOpenView } from './cursorData';
+import { buildChatList, clearRelatedWorkspaceCache, resolveRelatedWorkspaceScope, tryOpenComposer, type ComposerOpenView } from './cursorData';
 import { MetadataStore } from './metadataStore';
 import type { ChatListItem, ChatSortBy, GroupByMode, GroupSortBy, ListChatsOptions, PreviewMode } from './types';
 
@@ -65,11 +65,18 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
     });
     this.configSub?.dispose();
     this.configSub = vscode.workspace.onDidChangeConfiguration((e) => {
-      if (!e.affectsConfiguration('cursorChatBrowser.listPreview')) {
-        return;
+      let changed = false;
+      if (e.affectsConfiguration('cursorChatBrowser.workspaceScanDepth')) {
+        clearRelatedWorkspaceCache();
+        changed = true;
       }
-      this.filters.previewMode = readPreviewModeSetting();
-      this.refresh();
+      if (e.affectsConfiguration('cursorChatBrowser.listPreview')) {
+        this.filters.previewMode = readPreviewModeSetting();
+        changed = true;
+      }
+      if (changed) {
+        this.refresh();
+      }
     });
     this.refresh();
     this.startAutoRefresh();
@@ -86,9 +93,11 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
     if (!this.view) {
       return;
     }
-    const workspaceId = resolveCurrentWorkspaceStorageId();
+    const scope = resolveRelatedWorkspaceScope();
+    const workspaceId = scope.activeId;
     const options: ListChatsOptions = {
       workspaceId,
+      workspaceIds: scope.ids,
       includeAllWorkspaces: this.filters.includeAllWorkspaces,
       includeDrafts: this.filters.includeDrafts,
       includeArchived: false,
@@ -106,9 +115,11 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
     }
+    const relatedWorkspaceCount = options.includeAllWorkspaces ? 0 : (scope.ids?.length ?? 0);
     void this.view.webview.postMessage({
       type: 'state',
       workspaceId: workspaceId ?? null,
+      relatedWorkspaceCount,
       filters: this.filters,
       chats,
       error,
@@ -695,6 +706,7 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
 
       metaEl.textContent = (state.error ? '' : (chats.length + ' chats'))
         + (state.workspaceId ? (' · ws ' + state.workspaceId.slice(0, 8)) : ' · no workspace id')
+        + (state.relatedWorkspaceCount > 1 ? (' · ' + state.relatedWorkspaceCount + ' workspace stores') : '')
         + (groupBy !== 'none' ? (' · by ' + groupBy) : '')
         + ' · open: ' + (state.openConfidence || 'unknown');
 

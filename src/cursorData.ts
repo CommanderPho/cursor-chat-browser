@@ -155,26 +155,141 @@ export function resolveWorkspaceLocation(workspaceId: string | undefined): Works
   return map.get(workspaceId) ?? unknownWorkspaceLocation(workspaceId);
 }
 
-export function resolveCurrentWorkspaceStorageId(): string | undefined {
-  const candidates = new Set<string>();
-  if (vscode.workspace.workspaceFile) {
-    candidates.add(normalizeFsPath(vscode.workspace.workspaceFile.fsPath));
-  }
-  for (const folder of vscode.workspace.workspaceFolders ?? []) {
-    candidates.add(normalizeFsPath(folder.uri.fsPath));
-  }
+/** Case-insensitive on Windows so `C:/Proj` and `c:/proj` match. */
+function pathKey(p: string): string {
+  const n = normalizeFsPath(p);
+  return os.platform() === 'win32' ? n.toLowerCase() : n;
+}
 
-  if (candidates.size === 0) {
+/**
+ * Segments of `candidate` below `root`.
+ * `root` itself is 0; `root/a/b` is 2. Undefined when candidate is not under root.
+ */
+function relativeDepth(root: string, candidate: string): number | undefined {
+  const r = pathKey(root);
+  const c = pathKey(candidate);
+  if (c === r) {
+    return 0;
+  }
+  const prefix = r.endsWith('/') ? r : `${r}/`;
+  if (!c.startsWith(prefix)) {
     return undefined;
   }
+  const rest = c.slice(prefix.length);
+  if (!rest) {
+    return 0;
+  }
+  return rest.split('/').filter(Boolean).length;
+}
 
-  for (const loc of loadWorkspaceLocations().values()) {
-    if (loc.fsPath && candidates.has(normalizeFsPath(loc.fsPath))) {
-      return loc.id;
+function readWorkspaceScanDepth(): number {
+  const raw = vscode.workspace.getConfiguration('cursorChatBrowser').get<number>('workspaceScanDepth', 3);
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) {
+    return 3;
+  }
+  return Math.max(0, Math.floor(raw));
+}
+
+function workspaceSignature(): string {
+  const file = vscode.workspace.workspaceFile
+    ? normalizeFsPath(vscode.workspace.workspaceFile.fsPath)
+    : '';
+  const folders = (vscode.workspace.workspaceFolders ?? [])
+    .map((folder) => normalizeFsPath(folder.uri.fsPath))
+    .sort();
+  return `${file}\n${folders.join('\n')}`;
+}
+
+export interface RelatedWorkspaceScope {
+  /** Undefined when the window has no workspace file and no folders. Empty array matches no chats. */
+  ids: string[] | undefined;
+  /** Store used for open/focused highlighting: the .code-workspace file, else the single folder. */
+  activeId: string | undefined;
+  signature: string;
+  depth: number;
+}
+
+let relatedScopeCache: RelatedWorkspaceScope | undefined;
+
+/** Drop the related-workspace set and the workspace.json index so the next resolve reloads both. */
+export function clearRelatedWorkspaceCache(): void {
+  relatedScopeCache = undefined;
+  clearWorkspaceLocationCache();
+}
+
+/** Add every store whose path equals `target`. Returns the first id, used as the active store. */
+function addExactPathIds(locations: Map<string, WorkspaceLocation>, target: string, ids: Set<string>): string | undefined {
+  const key = pathKey(target);
+  let first: string | undefined;
+  for (const loc of locations.values()) {
+    if (!loc.fsPath || pathKey(loc.fsPath) !== key) {
+      continue;
+    }
+    ids.add(loc.id);
+    first ??= loc.id;
+  }
+  return first;
+}
+
+function computeRelatedWorkspaceScope(signature: string, depth: number): RelatedWorkspaceScope {
+  const filePath = vscode.workspace.workspaceFile
+    ? normalizeFsPath(vscode.workspace.workspaceFile.fsPath)
+    : undefined;
+  const roots = (vscode.workspace.workspaceFolders ?? []).map((folder) => normalizeFsPath(folder.uri.fsPath));
+
+  if (!filePath && roots.length === 0) {
+    return { signature, depth, activeId: undefined, ids: undefined };
+  }
+
+  const locations = loadWorkspaceLocations();
+  const ids = new Set<string>();
+  const activeId = filePath
+    ? addExactPathIds(locations, filePath, ids)
+    : roots.length === 1
+      ? addExactPathIds(locations, roots[0], ids)
+      : undefined;
+
+  for (const loc of locations.values()) {
+    if (!loc.fsPath) {
+      continue;
+    }
+    for (const root of roots) {
+      const d = relativeDepth(root, loc.fsPath);
+      if (d !== undefined && d <= depth) {
+        ids.add(loc.id);
+        break;
+      }
     }
   }
 
-  return undefined;
+  return { signature, depth, activeId, ids: Array.from(ids) };
+}
+
+/**
+ * Workspace file + open roots + stores nested up to workspaceScanDepth.
+ * Reused until `force`, a workspace signature change, or a depth change.
+ * Recomputing reloads workspace.json.
+ */
+export function resolveRelatedWorkspaceScope(force = false): RelatedWorkspaceScope {
+  const depth = readWorkspaceScanDepth();
+  const signature = workspaceSignature();
+  if (
+    !force &&
+    relatedScopeCache &&
+    relatedScopeCache.signature === signature &&
+    relatedScopeCache.depth === depth
+  ) {
+    return relatedScopeCache;
+  }
+  clearWorkspaceLocationCache();
+  const scope = computeRelatedWorkspaceScope(signature, depth);
+  relatedScopeCache = scope;
+  return scope;
+}
+
+/** Active workspace store for open-chat highlighting. */
+export function resolveCurrentWorkspaceStorageId(): string | undefined {
+  return resolveRelatedWorkspaceScope().activeId;
 }
 
 export interface OpenChatState {
@@ -241,7 +356,7 @@ function parseHeaderValue(value: unknown): Partial<ChatHeader> & { name?: string
   }
 }
 
-export function listComposerHeaders(workspaceId: string | undefined, includeAllWorkspaces: boolean): ChatHeader[] {
+export function listComposerHeaders(workspaceIds: string[] | undefined, includeAllWorkspaces: boolean): ChatHeader[] {
   const dbPath = globalStateDbPath();
   if (!fs.existsSync(dbPath)) {
     return [];
@@ -252,9 +367,12 @@ export function listComposerHeaders(workspaceId: string | undefined, includeAllW
     FROM composerHeaders
   `;
   const params: string[] = [];
-  if (!includeAllWorkspaces && workspaceId) {
-    sql += ' WHERE workspaceId = ?';
-    params.push(workspaceId);
+  if (!includeAllWorkspaces && workspaceIds) {
+    if (workspaceIds.length === 0) {
+      return [];
+    }
+    sql += ` WHERE workspaceId IN (${workspaceIds.map(() => '?').join(',')})`;
+    params.push(...workspaceIds);
   }
   sql += ' ORDER BY lastUpdatedAt DESC';
 
@@ -560,7 +678,6 @@ function compareByTags(a: ChatListItem, b: ChatListItem): number {
 }
 
 export function buildChatList(options: ListChatsOptions, metaById: Record<string, ChatMetadata>): ChatListItem[] {
-  clearWorkspaceLocationCache();
   const workspaceId = options.workspaceId;
   const openState = readOpenChatState(workspaceId);
   const selected = new Set(openState.selectedComposerIds);
@@ -568,7 +685,7 @@ export function buildChatList(options: ListChatsOptions, metaById: Record<string
   const cursorPinned = new Set(openState.pinnedComposerIds);
   const locations = loadWorkspaceLocations();
 
-  let headers = listComposerHeaders(workspaceId, options.includeAllWorkspaces);
+  let headers = listComposerHeaders(options.workspaceIds, options.includeAllWorkspaces);
 
   const { textQuery, tagPatterns } = parseSearchQuery(options.query);
   const searchHits = textQuery ? searchConversations(textQuery) : [];

@@ -69,6 +69,12 @@ export interface MetadataFile {
 
 export interface ListChatsOptions {
   workspaceId: string | undefined;
+  /**
+   * Stores included when All workspaces is off.
+   * Undefined means the window has no workspace (list is unscoped).
+   * An empty array matches no chats.
+   */
+  workspaceIds: string[] | undefined;
   includeAllWorkspaces: boolean;
   includeDrafts: boolean;
   includeArchived: boolean;

@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { ChatBrowserViewProvider } from './chatBrowserView';
+import { clearRelatedWorkspaceCache } from './cursorData';
 import { MetadataStore } from './metadataStore';
 
 export function activate(context: vscode.ExtensionContext) {
@@ -12,6 +13,14 @@ export function activate(context: vscode.ExtensionContext) {
       await vscode.commands.executeCommand('cursorChatBrowser.chats.focus');
     }),
     vscode.commands.registerCommand('cursorChatBrowser.refresh', () => provider.refresh()),
+    vscode.commands.registerCommand('cursorChatBrowser.rescanWorkspaces', () => {
+      clearRelatedWorkspaceCache();
+      provider.refresh();
+    }),
+    vscode.workspace.onDidChangeWorkspaceFolders(() => {
+      clearRelatedWorkspaceCache();
+      provider.refresh();
+    }),
     vscode.commands.registerCommand('cursorChatBrowser.showAllWorkspaces', () => provider.toggleAllWorkspaces()),
     vscode.commands.registerCommand('cursorChatBrowser.togglePin', async () => {
       void vscode.window.showInformationMessage('Use the Pin button on a chat card in the Chat Browser sidebar.');

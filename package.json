@@ -2,7 +2,7 @@
   "name": "cursor-chat-browser",
   "displayName": "Cursor Chat Browser",
   "description": "Chronological full-title Cursor chat browser with open-chat highlighting, pins, tags, and title/body search.",
-  "version": "0.1.1",
+  "version": "0.1.3",
   "publisher": "phohale",
   "author": {
     "name": "Pho Hale"
@@ -38,7 +38,8 @@
   "activationEvents": [
     "onView:cursorChatBrowser.chats",
     "onCommand:cursorChatBrowser.focus",
-    "onCommand:cursorChatBrowser.refresh"
+    "onCommand:cursorChatBrowser.refresh",
+    "onCommand:cursorChatBrowser.rescanWorkspaces"
   ],
   "main": "./out/extension.js",
   "contributes": {
@@ -71,6 +72,11 @@
         "icon": "$(refresh)"
       },
       {
+        "command": "cursorChatBrowser.rescanWorkspaces",
+        "title": "Chat Browser: Rescan Workspace Chats",
+        "icon": "$(sync)"
+      },
+      {
         "command": "cursorChatBrowser.togglePin",
         "title": "Chat Browser: Toggle Pin"
       },
@@ -91,6 +97,11 @@
       "view/title": [
         {
           "command": "cursorChatBrowser.refresh",
+          "when": "view == cursorChatBrowser.chats",
+          "group": "navigation"
+        },
+        {
+          "command": "cursorChatBrowser.rescanWorkspaces",
           "when": "view == cursorChatBrowser.chats",
           "group": "navigation"
         }
@@ -115,6 +126,12 @@
           ],
           "default": "recent",
           "description": "Summary line under each chat title in the Chat Browser list."
+        },
+        "cursorChatBrowser.workspaceScanDepth": {
+          "type": "number",
+          "default": 3,
+          "minimum": 0,
+          "description": "How many directory levels below each open workspace folder to include when listing this workspace's chats. 0 keeps the workspace file and the open roots only. The scan runs once until you run Chat Browser: Rescan Workspace Chats or the workspace changes."
         }
       }
     }

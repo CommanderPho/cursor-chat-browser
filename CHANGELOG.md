@@ -6,6 +6,7 @@ All notable changes to the Cursor Chat Browser extension will be documented in t
 
 ### Added
 
+- Current-workspace scope includes the open workspace file, each root folder, and nested stores up to `cursorChatBrowser.workspaceScanDepth` (default 3). **Chat Browser: Rescan Workspace Chats** reloads that set
 - **Open as Editor** on each chat card, separate from **Open** (agent pane)
 - **Tags** on Chats Sort-by (untagged chats last; same tags keep newest-updated first)
 - Group by Tag keeps the **Untagged** group last for every Group Sort-By
