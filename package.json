@@ -2,7 +2,7 @@
   "name": "cursor-chat-browser",
   "displayName": "Cursor Chat Browser",
   "description": "Chronological full-title Cursor chat browser with open-chat highlighting, pins, tags, and title/body search.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "phohale",
   "author": {
     "name": "Pho Hale"
