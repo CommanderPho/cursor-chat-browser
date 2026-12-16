@@ -4,13 +4,13 @@ overview: Add a Tags option to Chats Sort-by that orders chats by their sidecar 
 todos:
   - id: types
     content: Add tags to ChatSortBy and keep GroupSortBy without it
-    status: pending
+    status: completed
   - id: sort
     content: Sort buildChatList by tag list, untagged last, then lastUpdatedAt
-    status: pending
+    status: completed
   - id: ui-docs
     content: Add Tags to Chats Sort-by and update README and CHANGELOG
-    status: pending
+    status: completed
 isProject: false
 ---
 

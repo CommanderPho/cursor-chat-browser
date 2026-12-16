@@ -1,8 +1,9 @@
 export type GroupByMode = 'none' | 'workspace' | 'folder' | 'tag' | 'mode';
 
+/** Time Updated / Time Created / Alphabetical / Tags */
+export type ChatSortBy = 'updated' | 'created' | 'alpha' | 'tags';
 /** Time Updated / Time Created / Alphabetical */
-export type ChatSortBy = 'updated' | 'created' | 'alpha';
-export type GroupSortBy = ChatSortBy;
+export type GroupSortBy = 'updated' | 'created' | 'alpha';
 
 /** Summary line under each chat title in the list. */
 export type PreviewMode = 'activity' | 'initial' | 'recent' | 'hidden';

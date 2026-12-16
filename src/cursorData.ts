@@ -536,6 +536,29 @@ function resolveListSummary(
   };
 }
 
+/** Tag lists in stored order; empty lists sort after any tagged chat. Same tags: newer update first. */
+function compareByTags(a: ChatListItem, b: ChatListItem): number {
+  const tagsA = a.meta.tags ?? [];
+  const tagsB = b.meta.tags ?? [];
+  if (tagsA.length === 0 || tagsB.length === 0) {
+    if (tagsA.length === tagsB.length) {
+      return b.lastUpdatedAt - a.lastUpdatedAt;
+    }
+    return tagsA.length === 0 ? 1 : -1;
+  }
+  const n = Math.min(tagsA.length, tagsB.length);
+  for (let i = 0; i < n; i++) {
+    const cmp = tagsA[i].localeCompare(tagsB[i], undefined, { sensitivity: 'base' });
+    if (cmp !== 0) {
+      return cmp;
+    }
+  }
+  if (tagsA.length !== tagsB.length) {
+    return tagsA.length - tagsB.length;
+  }
+  return b.lastUpdatedAt - a.lastUpdatedAt;
+}
+
 export function buildChatList(options: ListChatsOptions, metaById: Record<string, ChatMetadata>): ChatListItem[] {
   clearWorkspaceLocationCache();
   const workspaceId = options.workspaceId;
@@ -654,6 +677,8 @@ export function buildChatList(options: ListChatsOptions, metaById: Record<string
         return b.createdAt - a.createdAt;
       case 'alpha':
         return (a.name || '').localeCompare(b.name || '', undefined, { sensitivity: 'base' });
+      case 'tags':
+        return compareByTags(a, b);
       case 'updated':
       default:
         return b.lastUpdatedAt - a.lastUpdatedAt;

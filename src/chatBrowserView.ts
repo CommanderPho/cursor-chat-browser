@@ -3,7 +3,8 @@ import { buildChatList, resolveCurrentWorkspaceStorageId, tryOpenComposer, type 
 import { MetadataStore } from './metadataStore';
 import type { ChatListItem, ChatSortBy, GroupByMode, GroupSortBy, ListChatsOptions, PreviewMode } from './types';
 
-const SORT_BY_OPTIONS: ChatSortBy[] = ['updated', 'created', 'alpha'];
+const CHAT_SORT_BY_OPTIONS: ChatSortBy[] = ['updated', 'created', 'alpha', 'tags'];
+const GROUP_SORT_BY_OPTIONS: GroupSortBy[] = ['updated', 'created', 'alpha'];
 const PREVIEW_MODE_OPTIONS: PreviewMode[] = ['activity', 'initial', 'recent', 'hidden'];
 
 function readPreviewModeSetting(): PreviewMode {
@@ -180,13 +181,13 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
       }
       case 'setChatSortBy': {
         const next = (msg.chatSortBy ?? 'updated') as ChatSortBy;
-        this.filters.chatSortBy = SORT_BY_OPTIONS.includes(next) ? next : 'updated';
+        this.filters.chatSortBy = CHAT_SORT_BY_OPTIONS.includes(next) ? next : 'updated';
         this.refresh();
         break;
       }
       case 'setGroupSortBy': {
         const next = (msg.groupSortBy ?? 'created') as GroupSortBy;
-        this.filters.groupSortBy = SORT_BY_OPTIONS.includes(next) ? next : 'created';
+        this.filters.groupSortBy = GROUP_SORT_BY_OPTIONS.includes(next) ? next : 'created';
         this.refresh();
         break;
       }
@@ -524,6 +525,7 @@ export class ChatBrowserViewProvider implements vscode.WebviewViewProvider {
           <option value="updated">Time Updated</option>
           <option value="created">Time Created</option>
           <option value="alpha">Alphabetical</option>
+          <option value="tags">Tags</option>
         </select>
       </label>
       <label id="groupSortRow" style="display:none">Group Sort-By
