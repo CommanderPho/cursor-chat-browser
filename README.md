@@ -1,5 +1,7 @@
 # Cursor Chat Browser
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 Chronological full-title Cursor chat browser (sidebar) with:
 
 - Full titles (no truncation like the built-in Chat History popover)

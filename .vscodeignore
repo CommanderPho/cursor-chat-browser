@@ -1,6 +1,8 @@
 .vscode/**
 .vscode-test/**
+.cursor/**
 src/**
+plugin/**
 .gitignore
 **/tsconfig.json
 **/*.map
@@ -10,3 +12,6 @@ _spike_*.py
 scripts/**
 **/*.md
 !README.md
+!CHANGELOG.md
+*.vsix
+*.code-workspace
